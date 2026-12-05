@@ -467,6 +467,7 @@ public:
 
 
 	idEntityPtr<idWeapon>	weapon;
+	idEntityPtr<idWeapon>	visible_hands;
 	idUserInterface *		hud;				// MP: is NULL if not local player
 
 	
@@ -539,6 +540,13 @@ public:
 	// if a third person view is used
 	idVec3					firstPersonViewOrigin;
 	idMat3					firstPersonViewAxis;
+
+	// Transient world-space offset for the detached first-person camera.
+	// It is initialized when pm_cameraDistance is enabled and then follows
+	// player translation without rotating when the player turns.
+	idVec3					detachedCameraOffset;
+	float					detachedCameraDistance;
+	bool					detachedCameraActive;
 
 	idDragEntity			dragEntity;
 
@@ -1554,7 +1562,7 @@ private:
 
 	void					Event_setSavePermissions(int sp);
 
-	void					Event_SetPeekView(int state, idVec3 peekViewOrigin); // grayman #4882
+	void					Event_SetPeekView(int state, const idVec3 &peekViewOrigin); // grayman #4882
 
 	void					Event_IsLeaning(); // grayman #4882
 	void					Event_IsPeekLeaning(); // Obsttorte

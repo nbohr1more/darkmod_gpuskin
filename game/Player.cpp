@@ -536,6 +536,7 @@ idPlayer::idPlayer() :
 	hasLanded				= false;
 
 	weapon					= NULL;
+	visible_hands			= NULL;
 
 	hud						= NULL;
 	inventoryHUDNeedsUpdate = true;
@@ -577,6 +578,9 @@ idPlayer::idPlayer() :
 
 	firstPersonViewOrigin	= vec3_zero;
 	firstPersonViewAxis		= mat3_identity;
+	detachedCameraOffset	= vec3_zero;
+	detachedCameraDistance	= 0.0f;
+	detachedCameraActive	= false;
 
 	hipJoint				= INVALID_JOINT;
 	chestJoint				= INVALID_JOINT;
@@ -804,12 +808,17 @@ void idPlayer::SetupWeaponEntity()
 	if ( weapon.GetEntity() ) {
 		// get rid of old weapon
 		weapon.GetEntity()->Clear();
+		visible_hands.GetEntity()->Clear();
 		currentWeapon = -1;
 	}
 	else 
 	{
 		weapon = static_cast<idWeapon *>( gameLocal.SpawnEntityType( idWeapon::Type, NULL ) );
 		weapon.GetEntity()->SetOwner( this );
+
+		visible_hands = static_cast<idWeapon*>(gameLocal.SpawnEntityType(idWeapon::Type, NULL));
+		visible_hands.GetEntity()->SetOwnerVisibleHands(this);
+
 		currentWeapon = -1;
 	}
 
@@ -1058,6 +1067,9 @@ Prepare any resources used by the player.
 */
 void idPlayer::Spawn( void ) 
 {
+	detachedCameraOffset = vec3_zero;
+	detachedCameraDistance = 0.0f;
+	detachedCameraActive = false;
 	int			i;
 	idStr		temp;
 
@@ -2090,7 +2102,9 @@ Release any resources used by the player.
 idPlayer::~idPlayer()
 {
 	delete weapon.GetEntity();
+	delete visible_hands.GetEntity();
 	weapon = NULL;
+	visible_hands = NULL;
 }
 
 /*
@@ -2135,6 +2149,7 @@ void idPlayer::Save( idSaveGame *savefile ) const {
 	// idBoolFields don't need to be saved, just re-linked in Restore
 
 	weapon.Save( savefile );
+	visible_hands.Save(savefile);
 
 	savefile->WriteUserInterface( hud, false );
 	savefile->WriteBool(inventoryHUDNeedsUpdate);
@@ -2465,6 +2480,7 @@ void idPlayer::Restore( idRestoreGame *savefile ) {
 	LinkScriptVariables();
 
 	weapon.Restore( savefile );
+	visible_hands.Restore( savefile );
 
 	savefile->ReadUserInterface( hud );
 	savefile->ReadBool(inventoryHUDNeedsUpdate);
@@ -3432,6 +3448,10 @@ void idPlayer::EnterCinematic( void ) {
 		weapon.GetEntity()->EnterCinematic();
 	}
 
+	if (visible_hands.GetEntity()) {
+		visible_hands.GetEntity()->EnterCinematic();
+	}
+
 	AI_FORWARD		= false;
 	AI_BACKWARD		= false;
 	AI_STRAFE_LEFT	= false;
@@ -3474,6 +3494,10 @@ void idPlayer::ExitCinematic( void ) {
 
 	if ( weaponEnabled && weapon.GetEntity() ) {
 		weapon.GetEntity()->ExitCinematic();
+	}
+
+	if (visible_hands.GetEntity()) {
+		visible_hands.GetEntity()->ExitCinematic();
 	}
 
 	SetState( "ExitCinematic" );
@@ -4206,6 +4230,7 @@ void idPlayer::Weapon_Combat( void ) {
 	}
 
 	weapon.GetEntity()->RaiseWeapon();
+	visible_hands.GetEntity()->RaiseWeapon();
 	if ( weapon.GetEntity()->IsReloading() ) {
 		if ( !AI_RELOAD ) {
 			AI_RELOAD = true;
@@ -4443,6 +4468,7 @@ void idPlayer::Weapon_GUI( void )
 
 	StopFiring();
 	weapon.GetEntity()->LowerWeapon();
+	visible_hands.GetEntity()->LowerWeapon();
 
 	// disable click prediction for the GUIs. handy to check the state sync does the right thing
 	if ( ( oldButtons ^ usercmd.buttons ) & BUTTON_ATTACK )
@@ -4501,6 +4527,11 @@ void idPlayer::UpdateWeapon( void ) {
 		}
 	}
 
+	if (!visible_hands.GetEntity()->IsLinked()) {
+		animPrefix = spawnArgs.GetString("def_weapon0");
+		visible_hands.GetEntity()->GetWeaponDef(animPrefix, 0);
+	}
+
 	if ( g_dragEntity.GetBool() ) {
 		StopFiring();
 		weapon.GetEntity()->LowerWeapon();
@@ -4529,7 +4560,14 @@ void idPlayer::UpdateWeapon( void ) {
 	}
 
 	// update weapon state, particles, dlights, etc
-	weapon.GetEntity()->PresentWeapon( showWeaponViewModel );
+	//weapon.GetEntity()->PresentWeapon(showWeaponViewModel);
+	if (currentWeapon != 0) {
+		weapon.GetEntity()->PresentWeapon(showWeaponViewModel);
+	}
+	else {
+		weapon.GetEntity()->Hide();
+	}
+	visible_hands.GetEntity()->PresentWeapon(showWeaponViewModel);
 }
 
 void idPlayer::ChangeWeaponProjectile(const idStr& weaponName, const idStr& projectileDefName)
@@ -4800,6 +4838,12 @@ bool idPlayer::HandleSingleGuiCommand( idEntity *entityGui, idLexer *src ) {
 	if ( token.Icmp( "updateInventoryGrid" ) == 0 ) // Durandall #4286
 	{
 		UpdateInventoryGridGUI();
+		return true;
+	}
+
+	if ( token.Icmp( "toggleObjectives" ) == 0 )
+	{
+		ToggleObjectivesGUI();
 		return true;
 	}
 
@@ -7891,6 +7935,10 @@ void idPlayer::Think( void )
 		weapon.GetEntity()->SetPushVelocity( physicsObj.GetPushedLinearVelocity() );
 	}
 
+	if (visible_hands.GetEntity()) {
+		visible_hands.GetEntity()->SetPushVelocity(physicsObj.GetPushedLinearVelocity());
+	}
+
 	EvaluateControls();
 
 	EvaluateCrouch();
@@ -8191,6 +8239,7 @@ void idPlayer::Killed( idEntity *inflictor, idEntity *attacker, int damage, cons
 	{
 		// greebo: Still call the ownerdied method to cleanup the weapon script state
 		weapon.GetEntity()->OwnerDied();
+		visible_hands.GetEntity()->OwnerDied();
 
 		// Run the death event in a few seconds
 		PostEventMS(&EV_Player_CustomDeath, SEC2MS(gameLocal.world->spawnArgs.GetInt("custom_death_delay")));
@@ -8233,6 +8282,7 @@ void idPlayer::Killed( idEntity *inflictor, idEntity *attacker, int damage, cons
 
 	// get rid of weapon
 	weapon.GetEntity()->OwnerDied();
+	visible_hands.GetEntity()->OwnerDied();
 
 	// drop the weapon as an item
 	DropWeapon( true );
@@ -8694,6 +8744,7 @@ idAngles idPlayer::GunTurningOffset( void ) {
 	float weaponAngleOffsetScale, weaponAngleOffsetMax;
 
 	weapon.GetEntity()->GetWeaponAngleOffsets( &weaponAngleOffsetAverages, &weaponAngleOffsetScale, &weaponAngleOffsetMax );
+	visible_hands.GetEntity()->GetWeaponAngleOffsets(&weaponAngleOffsetAverages, &weaponAngleOffsetScale, &weaponAngleOffsetMax);
 
 	av = current;
 
@@ -8741,6 +8792,7 @@ idVec3	idPlayer::GunAcceleratingOffset( void ) {
 	ofs.Zero();
 
 	weapon.GetEntity()->GetWeaponTimeOffsets( &weaponOffsetTime, &weaponOffsetScale );
+	visible_hands.GetEntity()->GetWeaponTimeOffsets(&weaponOffsetTime, &weaponOffsetScale);
 
 	int stop = currentLoggedAccel - NUM_LOGGED_ACCELS;
 	if ( stop < 0 ) {
@@ -8778,8 +8830,14 @@ void idPlayer::CalculateViewWeaponPos( idVec3 &origin, idMat3 &axis ) {
 	idAngles	angles;
 	int			delta;
 
-	// CalculateRenderView must have been called first
-	const idVec3 &viewOrigin = firstPersonViewOrigin;
+	// CalculateRenderView must have been called first. When using the detached
+	// first-person camera, keep the view weapon attached to the actual camera
+	// origin (including collision clipping), rather than leaving it at the eyes.
+	idVec3 viewOrigin = firstPersonViewOrigin;
+	if ( detachedCameraActive && !pm_thirdPerson.GetBool() &&
+		!pm_thirdPersonDeath.GetBool() && renderView ) {
+		viewOrigin = renderView->vieworg;
+	}
 	const idMat3 &viewAxis = firstPersonViewAxis;
 
 	// these cvars are just for hand tweaking before moving a value to the weapon def
@@ -8938,11 +8996,7 @@ idPlayer::GetViewPos
 void idPlayer::GetViewPos( idVec3 &origin, idMat3 &axis ) const {
 	idAngles angles;
 
-	if ( usePeekView ) // grayman #4882
-	{
-		origin = peekEntityViewOrigin;
-		return;
-	}
+	
 
 	// if dead, fix the angle and don't add any kick
 	if ( health <= 0 ) {
@@ -8961,6 +9015,13 @@ void idPlayer::GetViewPos( idVec3 &origin, idMat3 &axis ) const {
 		origin += physicsObj.GetGravityNormal() * g_viewNodalZ.GetFloat();
 		origin += axis[0] * g_viewNodalX.GetFloat() + axis[2] * g_viewNodalZ.GetFloat();
 	}
+
+	// Peeking changes the eye position but must not bypass view-axis setup.
+	if ( usePeekView ) // grayman #4882
+	{
+		origin = peekEntityViewOrigin;
+	}
+
 }
 
 /*
@@ -9121,7 +9182,65 @@ void idPlayer::CalculateRenderView( void ) {
 			renderView->viewID = VID_PLAYER_VIEW;// entityNumber + 1;
 		}
 		
-		// field of view
+		// Detached first-person camera. The offset is captured once when the
+		// feature is enabled, then remains fixed in world space. Consequently
+		// mouse-look rotates the camera at its displaced position instead of
+		// orbiting that position around the player's head. Since the base origin
+		// is recalculated from firstPersonViewOrigin every frame, the camera still
+		// follows all player translation, including strafing.
+		float requestedDistance = pm_cameraDistance.GetFloat();
+		if ( requestedDistance <= 0.0f && g_autoAspectRatioCorrection.GetBool() ) {
+			// 4:3 is the zero-offset reference. At 16:9 the automatic offset is
+			// 19 units. Scale the offset with the horizontal-FOV expansion that
+			// the old virtual-4:3 projection would have introduced:
+			// tan(oldHorizontalFov / 2) = 0.75 * aspect.
+			// The 19-unit 16:9 calibration therefore corresponds to a 57-unit
+			// reference distance. Clamp narrower-than-4:3 ratios to zero rather
+			// than moving the camera forward into the player.
+			const int viewWidth = renderSystem->GetScreenWidth();
+			const int viewHeight = renderSystem->GetScreenHeight();
+			if ( viewWidth > 0 && viewHeight > 0 ) {
+				const float aspect = float( viewWidth ) / float( viewHeight );
+				const float aspectExpansion = 0.75f * aspect - 1.0f;
+				const float calibrationExpansion = 0.75f * ( 16.0f / 9.0f ) - 1.0f;
+				requestedDistance = idMath::Fmax( 0.0f,
+					19.0f * aspectExpansion / calibrationExpansion );
+			}
+		}
+
+		if ( !pm_thirdPerson.GetBool() && !pm_thirdPersonDeath.GetBool() &&
+			requestedDistance > 0.0f ) {
+			if ( !detachedCameraActive ) {
+				idMat3 cameraYawAxis = idAngles( 0.0f, viewAngles.yaw, 0.0f ).ToMat3() *
+					physicsObj.GetGravityAxis();
+				detachedCameraOffset = -requestedDistance * cameraYawAxis[0];
+				detachedCameraDistance = requestedDistance;
+				detachedCameraActive = true;
+			} else if ( idMath::Fabs( requestedDistance - detachedCameraDistance ) > 0.001f ) {
+				// Adjust the distance without changing the captured direction.
+				if ( detachedCameraOffset.Normalize() == 0.0f ) {
+					idMat3 cameraYawAxis = idAngles( 0.0f, viewAngles.yaw, 0.0f ).ToMat3() *
+						physicsObj.GetGravityAxis();
+					detachedCameraOffset = -cameraYawAxis[0];
+				}
+				detachedCameraOffset *= requestedDistance;
+				detachedCameraDistance = requestedDistance;
+			}
+
+			idVec3 cameraEnd = firstPersonViewOrigin + detachedCameraOffset;
+			idBounds cameraBounds( idVec3( -4, -4, -4 ), idVec3( 4, 4, 4 ) );
+			trace_t cameraTrace;
+			gameLocal.clip.TraceBounds( cameraTrace, firstPersonViewOrigin, cameraEnd,
+				cameraBounds, MASK_SOLID, this );
+			renderView->vieworg = cameraTrace.endpos;
+		} else {
+			detachedCameraActive = false;
+			detachedCameraDistance = 0.0f;
+			detachedCameraOffset = vec3_zero;
+		}
+
+		// CalcFov preserves normal zoom transitions and gameplay FOV effects;
+		// idGameLocal::CalcFov applies the optional aspect-ratio correction.
 		gameLocal.CalcFov( CalcFov( true ), renderView->fov_x, renderView->fov_y );
 	}
 
@@ -9851,6 +9970,8 @@ void idPlayer::WriteToSnapshot( idBitMsgDelta &msg ) const {
 	msg.WriteBits( idealWeapon, idMath::BitsForInteger( 256 ) );
 	msg.WriteBits( weapon.GetEntityNum(), 32 );
 	msg.WriteBits( weapon.GetSpawnNum(), 32 );
+	msg.WriteBits(visible_hands.GetEntityNum(), 32);
+	msg.WriteBits(visible_hands.GetSpawnNum(), 32);
 	msg.WriteBits( lastHitToggle, 1 );
 	msg.WriteBits( weaponGone, 1 );
 	msg.WriteBits( isLagged, 1 );
@@ -9886,6 +10007,8 @@ void idPlayer::ReadFromSnapshot( const idBitMsgDelta &msg ) {
 	newIdealWeapon = msg.ReadBits( idMath::BitsForInteger( 256 ) );
 	int weaponEntityId = msg.ReadBits( 32 );
 	int weaponSpawnId = msg.ReadBits( 32 );
+	int visibleHandsEntityId = msg.ReadBits(32);
+	int visibleHandsSpawnId = msg.ReadBits(32);
 	newHitToggle = msg.ReadBits( 1 ) != 0;
 	weaponGone = msg.ReadBits( 1 ) != 0;
 	isLagged = msg.ReadBits( 1 ) != 0;
@@ -9899,6 +10022,12 @@ void idPlayer::ReadFromSnapshot( const idBitMsgDelta &msg ) {
 			weapon.GetEntity()->SetOwner( this );
 		}
 		currentWeapon = -1;
+	}
+
+	if (visible_hands.SetDirectlyWithIntegers(visibleHandsEntityId, visibleHandsSpawnId)) {
+		if (visible_hands.GetEntity()) {
+			visible_hands.GetEntity()->SetOwner(this);
+		}
 	}
 
 	if ( oldHealth > 0 && health <= 0 ) {
@@ -9922,6 +10051,9 @@ void idPlayer::ReadFromSnapshot( const idBitMsgDelta &msg ) {
 		}
 		if ( weapon.GetEntity() ) {
 			weapon.GetEntity()->OwnerDied();
+		}
+		if (visible_hands.GetEntity()) {
+			visible_hands.GetEntity()->OwnerDied();
 		}
 	} else if ( oldHealth <= 0 && health > 0 ) {
 		// respawn
@@ -12897,7 +13029,7 @@ void idPlayer::Event_setSavePermissions(int sp)
 	savePermissions=sp;
 }
 
-void idPlayer::Event_SetPeekView(int state,idVec3 origin)
+void idPlayer::Event_SetPeekView(int state, const idVec3 &origin)
 {
 	// state can be one of these:
 	// 1 = turn on peeking view
