@@ -137,6 +137,17 @@ bool GpuSkinning::GetDynamicShadowTopology( const srfTriangles_t *tri, vertCache
 	int index;
 	auto it = topoMeshes.find( tri );
 	if ( it != topoMeshes.end() ) {
+		// the address can be reused by another surface if the old one was freed without ForgetTopology: validate the copy
+		const MeshEntry &old = *meshes[it->second];
+		if ( !old.inUse || old.srcIndexes != tri->indexes || old.srcSilEdges != tri->silEdges ||
+			old.data.numVerts != tri->numVerts || old.data.numIndexes != tri->numIndexes || old.data.numSilEdges != tri->numSilEdges ) {
+			FreeMeshLocked( it->second );
+			topoMeshes.erase( it );
+			numTopoMeshes--;
+			it = topoMeshes.end();
+		}
+	}
+	if ( it != topoMeshes.end() ) {
 		index = it->second;
 	} else {
 		if ( !freeMeshes.empty() ) {
@@ -152,6 +163,8 @@ bool GpuSkinning::GetDynamicShadowTopology( const srfTriangles_t *tri, vertCache
 		entry.ownIndexes.assign( tri->indexes, tri->indexes + tri->numIndexes );
 		entry.ownSilEdges.resize( (size_t)tri->numSilEdges * 4 );
 		memcpy( entry.ownSilEdges.data(), tri->silEdges, (size_t)tri->numSilEdges * sizeof( silEdge_t ) );
+		entry.srcIndexes = tri->indexes;
+		entry.srcSilEdges = tri->silEdges;
 		entry.data.topologyOnly = true;
 		entry.data.numVerts = tri->numVerts;
 		entry.data.indexes = entry.ownIndexes.data();
@@ -165,6 +178,14 @@ bool GpuSkinning::GetDynamicShadowTopology( const srfTriangles_t *tri, vertCache
 	numEdges = tri->numSilEdges;
 	numTris = tri->numIndexes / 3;
 	return true;
+}
+
+void GpuSkinning::ClearTopologyLocked() {
+	for ( auto &kv : topoMeshes ) {
+		FreeMeshLocked( kv.second );
+	}
+	topoMeshes.clear();
+	numTopoMeshes = 0;
 }
 
 void GpuSkinning::ForgetTopology( const srfTriangles_t *tri ) {
@@ -391,6 +412,14 @@ void GpuSkinning::Shutdown() {
 		qglDeleteTextures( 1, &shadowVertTexture );
 		shadowVertTexture = 0;
 	}
+	if ( shadowStaticVertTexture ) {
+		qglDeleteTextures( 1, &shadowStaticVertTexture );
+		shadowStaticVertTexture = 0;
+	}
+	shadowStaticObject = 0;
+	shadowStaticGeneration = -1;
+	shadowBufferGeneration = -1;
+	shadowStaticUsable = shadowBufferUsable = false;
 	if ( stagingBuffer ) {
 		qglDeleteBuffers( 1, &stagingBuffer );
 		stagingBuffer = 0;
@@ -848,19 +877,14 @@ bool GpuSkinning::GetShadowTopology( vertCacheHandle_t mesh, int &numEdges, int 
 	return true;
 }
 
-bool GpuSkinning::BeginShadowDraw( const float *projectionMatrix ) {
-	if ( shadowProgram == nullptr ) {
-		return false;
+void GpuSkinning::EnsureShadowBuffers() {
+	if ( shadowMaxTexels == 0 ) {
+		qglGetIntegerv( GL_MAX_TEXTURE_BUFFER_SIZE, &shadowMaxTexels );
 	}
-	// the dynamic vertex buffer is read as texture buffer: floats, one per texel
-	// the buffer object is recreated only when vertex cache is resized, so everything is checked and attached only then
 	const int generation = vertexCache.GetDynamicBufferGeneration();
 	if ( generation != shadowBufferGeneration ) {
 		shadowBufferGeneration = generation;
 		shadowBufferUsable = false;
-		if ( shadowMaxTexels == 0 ) {
-			qglGetIntegerv( GL_MAX_TEXTURE_BUFFER_SIZE, &shadowMaxTexels );
-		}
 		const GLuint buffer = vertexCache.GetDynamicVertexBufferObject();
 		GLint64 bytes = 0;
 		if ( buffer != 0 ) {
@@ -885,20 +909,23 @@ bool GpuSkinning::BeginShadowDraw( const float *projectionMatrix ) {
 			shadowBufferUsable = true;
 		}
 	}
-	if ( !shadowBufferUsable ) {
-		return false;
-	}
-	{	// binding is cheap, but may have been changed by anything else since the last light
+	if ( shadowBufferUsable ) {
 		const int savedTmu = backEnd.glState.currenttmu;
 		qglActiveTexture( GL_TEXTURE0 + SHADOW_VERT_UNIT );
 		qglBindTexture( GL_TEXTURE_BUFFER, shadowVertTexture );
 		qglActiveTexture( GL_TEXTURE0 + savedTmu );
 	}
 
-	{	// static vertex buffer: surfaces of moving props whose vertices were uploaded at load time
-		// attached again every time: the buffer object is recreated by map load, and the name may be reused
+	{
 		const GLuint sbuf = vertexCache.GetStaticVertexBufferObject();
-		if ( sbuf != shadowStaticObject ) {
+		const int staticGeneration = vertexCache.GetStaticBufferGeneration();
+		if ( sbuf != shadowStaticObject || staticGeneration != shadowStaticGeneration ) {
+			// new level: the old surfaces are gone, and so are the topology copies made for them
+			if ( shadowStaticGeneration != staticGeneration ) {
+				std::lock_guard<std::mutex> lock( meshMutex );
+				ClearTopologyLocked();
+			}
+			shadowStaticGeneration = staticGeneration;
 			shadowStaticObject = sbuf;
 			shadowStaticUsable = false;
 			GLint64 bytes = 0;
@@ -921,15 +948,89 @@ bool GpuSkinning::BeginShadowDraw( const float *projectionMatrix ) {
 			qglActiveTexture( GL_TEXTURE0 + SHADOW_VERT_UNIT );
 			qglBindTexture( GL_TEXTURE_BUFFER, shadowStaticVertTexture );
 			qglTexBuffer( GL_TEXTURE_BUFFER, GL_R32F, sbuf );
-			qglBindTexture( GL_TEXTURE_BUFFER, shadowVertTexture );	// dynamic one stays bound by default, see DrawShadowVolume
+			if ( shadowVertTexture != 0 ) {
+				qglBindTexture( GL_TEXTURE_BUFFER, shadowVertTexture );
+			}
 			qglActiveTexture( GL_TEXTURE0 + savedTmu );
 		}
 	}
+}
 
+bool GpuSkinning::BeginShadowDraw( const float *projectionMatrix ) {
+	if ( shadowProgram == nullptr ) {
+		return false;
+	}
+	EnsureShadowBuffers();
+	if ( !shadowBufferUsable && !shadowStaticUsable ) {
+		return false;
+	}
 	shadowProgram->Activate();
 	SkinShadowUniforms *uniforms = shadowProgram->GetUniformGroup<SkinShadowUniforms>();
 	uniforms->projectionMatrix.Set( projectionMatrix );
 	return true;
+}
+
+void GpuSkinning::InitWedgeProgram( GLSLProgram *program ) {
+	SkinShadowUniforms *uniforms = program->GetUniformGroup<SkinShadowUniforms>();
+	uniforms->verts.Set( SHADOW_VERT_UNIT );
+	uniforms->silEdges.Set( SHADOW_EDGE_UNIT );
+	uniforms->indexes.Set( SHADOW_INDEX_UNIT );
+	uniforms->vertBase.Set( 0 );
+	uniforms->numEdges.Set( 0 );
+	uniforms->numTris.Set( 0 );
+}
+
+bool GpuSkinning::BeginWedgeDraw() {
+	EnsureShadowBuffers();
+	return shadowBufferUsable || shadowStaticUsable;
+}
+
+void GpuSkinning::DrawShadowWedge( GLSLProgram *program, const drawSurf_t *surf, const idVec3 &localLightOrigin ) {
+	if ( !surf->shadowCache.IsSkinnedBuffer() || !surf->ambientCache.IsValid() ) {
+		return;
+	}
+	const bool staticVerts = surf->ambientCache.isStatic;
+	if ( staticVerts ? !shadowStaticUsable : !shadowBufferUsable ) {
+		return;
+	}
+	GLuint edgeTexture, indexTexture;
+	int numEdges, numTris;
+	{
+		std::lock_guard<std::mutex> lock( meshMutex );
+		const int index = surf->shadowCache.offset;
+		if ( index < 0 || index >= (int)meshes.size() || !meshes[index]->inUse ) {
+			return;
+		}
+		MeshEntry &mesh = *meshes[index];
+		if ( !mesh.data.topologyOnly && staticVerts ) {
+			return;
+		}
+		EnsureGl( mesh );
+		edgeTexture = mesh.textures[3];
+		indexTexture = mesh.textures[2];
+		numEdges = mesh.data.numSilEdges;
+		numTris = mesh.data.numIndexes / 3;
+	}
+	if ( numEdges <= 0 || numTris <= 0 ) {
+		return;
+	}
+	const int savedTmu = backEnd.glState.currenttmu;
+	qglActiveTexture( GL_TEXTURE0 + SHADOW_VERT_UNIT );
+	qglBindTexture( GL_TEXTURE_BUFFER, staticVerts ? shadowStaticVertTexture : shadowVertTexture );
+	qglActiveTexture( GL_TEXTURE0 + SHADOW_EDGE_UNIT );
+	qglBindTexture( GL_TEXTURE_BUFFER, edgeTexture );
+	qglActiveTexture( GL_TEXTURE0 + SHADOW_INDEX_UNIT );
+	qglBindTexture( GL_TEXTURE_BUFFER, indexTexture );
+	qglActiveTexture( GL_TEXTURE0 + savedTmu );
+
+	SkinShadowUniforms *uniforms = program->GetUniformGroup<SkinShadowUniforms>();
+	uniforms->modelViewMatrix.Set( surf->space->modelViewMatrix );
+	uniforms->localLightOrigin.Set( idVec4( localLightOrigin, 0.0f ) );
+	uniforms->vertBase.Set( (int)( surf->ambientCache.offset / sizeof( float ) ) );
+	uniforms->numEdges.Set( numEdges );
+	uniforms->numTris.Set( numTris );
+
+	qglDrawArrays( GL_POINTS, 0, numEdges );
 }
 
 void GpuSkinning::DrawShadowVolume( const drawSurf_t *surf, const idVec3 &localLightOrigin ) {

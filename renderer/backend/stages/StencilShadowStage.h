@@ -38,6 +38,18 @@ public:
 	idImage *GetPenumbraImage() const;
 	void ResetPenumbraBuffer() { penumbraFilled = false; }
 
+	// Silhouette distances (r_shadows 1): draws the shadow volumes of CPU generated surfaces once more into a buffer and spreads the distance of the
+	// silhouette edge from the light over the neighbourhood (jump flooding). The penumbra pre-pass uses it as the blocker distance instead of the
+	// screen-space search. Call it before FillPenumbraBuffer. Changes viewport/scissor/framebuffer binding, which are restored.
+	void FillSilhouetteDistances( const viewDef_t *viewDef, const viewLight_t *vLight, const idScreenRect &lightScissor );
+	void ResetSilhouetteBuffer() { silhouetteFilled = false; }
+
+	// GPU penumbra wedges (r_shadows 3)
+	void ClearWedgeBuffer( const viewDef_t *viewDef, const idScreenRect &lightScissor );
+	void DrawWedgeShadows( const viewDef_t *viewDef, const viewLight_t *vLight, const drawSurf_t *shadowSurfs );
+	idImage *GetWedgeImage() const;
+	void ResetWedgeBuffer() { wedgeFilled = false; }
+
 	// soft shadows use blurred stencil buffer, which might tap slightly outside scissor rect
 	// call this function for every light / shadow scissor before applying it
 	idScreenRect ExpandScissorRectForSoftShadows( const viewDef_t *viewDef, const idScreenRect &scissor ) const;
@@ -61,6 +73,33 @@ private:
 	int penumbraWidth = -1;
 	int penumbraHeight = -1;
 	bool penumbraFilled = false;
+
+	void InitSilhouette( int width, int height, int div );
+	void ShutdownSilhouette();
+	idImageScratch *silhouetteImage[2] = { nullptr, nullptr };
+	FrameBuffer *silhouetteFbo[2] = { nullptr, nullptr };
+	GLSLProgram *silhouetteShader = nullptr;
+	GLSLProgram *silhouetteJfaShader = nullptr;
+	idImage *silhouetteResult = nullptr;
+	// mean silhouette distances of the boundary pixels nearby (blurred premultiplied data), see stencil_sdist_prep/blur
+	idImageScratch *smoothImage[2] = { nullptr, nullptr };
+	FrameBuffer *smoothFbo[2] = { nullptr, nullptr };
+	GLSLProgram *smoothPrepShader = nullptr;
+	GLSLProgram *smoothBlurShader = nullptr;
+	idImage *smoothResult = nullptr;
+	int silhouetteDiv = 1;
+	int silhouetteWidth = -1;
+	int silhouetteHeight = -1;
+	bool silhouetteFilled = false;
+
+	void InitWedge( int width, int height );
+	void ShutdownWedge();
+	idImageScratch *wedgeImage = nullptr;
+	FrameBuffer *wedgeFbo = nullptr;
+	GLSLProgram *wedgeShader = nullptr;
+	int wedgeWidth = -1;
+	int wedgeHeight = -1;
+	bool wedgeFilled = false;
 
 public:
 	TiledCustomMipmapStage stencilShadowMipmap;

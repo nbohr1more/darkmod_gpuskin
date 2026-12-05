@@ -49,13 +49,23 @@ idCVar r_shadowMapContactDist(
 );
 idCVar r_shadowMapContactBlur(
 	"r_shadowMapContactBlur", "1.5", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"r_shadowMapContact: radius (world units) of the blur of the contact occlusion along the surface. Softens halo edges, costs 5 marches with half the steps each. 0 = off.",
+	"r_shadowMapContact: radius (world units) of the soft cone of the contact march at the receiver (the cone grows along the ray, see r_shadowMapContactCone). Softens halo edges. 0 = hard ray.",
 	0.0f, 16.0f
 );
 idCVar r_shadowMapContactBlurDark(
 	"r_shadowMapContactBlurDark", "2", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"r_shadowMapContactBlur: weight of the darkest blur sample against the average of all (weight 1). 2 = leans dark 2 to 1, 0 = plain average.",
+	"r_shadowMapContact: leans the soft occlusion dark: transmittance is raised to the power 1 + 0.5 * this. 2 = squared, 0 = no change.",
 	0.0f, 8.0f
+);
+idCVar r_shadowMapContactCone(
+	"r_shadowMapContactCone", "0.15", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
+	"r_shadowMapContact: how fast the soft cone of the march widens with the distance along the ray (0 = constant width r_shadowMapContactBlur). Far occluders give softer contact shadows. One march, no extra cost.",
+	0.0f, 1.0f
+);
+idCVar r_shadowMapContactLightRadius(
+	"r_shadowMapContactLightRadius", "24", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
+	"r_shadowMapContact: visible surfaces within this distance (world units, fading out up to twice that) of the light origin never block: they belong to the light (candle, lamp, its holder), which allows r_shadowMapContactWorldOnly 0 (small props cast contact shadows) without halos around candles. 0 = off.",
+	0.0f, 200.0f
 );
 idCVar r_shadowMapContactThickness(
 	"r_shadowMapContactThickness", "1.5", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
@@ -146,8 +156,9 @@ idCVar r_shadowMapDebug(
 	"0 - off\n"
 	"1 - final shadow coefficient\n"
 	"2 - decision of the central sample: black = shadow, white = lit, magenta = lit because shadow map texel is empty, red = lit but within error margin\n"
-	"5 - error margin in shadow map texels (white = 50)",
-	0, 5, idCmdSystem::ArgCompletion_Integer<0, 5>
+	"5 - error margin in shadow map texels (white = 50)\n"
+	"6 - penumbra layers: red = wide pass lit, green = near pass lit, blue = separation of the near and wide blocker layers",
+	0, 6, idCmdSystem::ArgCompletion_Integer<0, 6>
 );
 idCVar r_shadowMapSinglePass(
 	"r_shadowMapSinglePass", "1", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_BOOL,

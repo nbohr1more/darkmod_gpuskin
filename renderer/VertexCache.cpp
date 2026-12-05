@@ -60,6 +60,7 @@ static void SwitchFrameGeoBufferSet( geoBufferSet_t &gbs ) {
 }
 
 static int dynamicBufferGeneration = 0;
+static int staticBufferGeneration = 0;
 
 static void AllocGeoBufferSet( geoBufferSet_t &gbs, const int vertexBytes, const int indexBytes ) {
 	dynamicBufferGeneration++;
@@ -376,6 +377,9 @@ void idVertexCache::PrepareStaticCacheForUpload() {
 	if ( staticShadowBuffer != 0 ) {
 		qglDeleteBuffers( 1, &staticShadowBuffer );
 	}
+	// GL usually hands out the same names again right after deletion: users which cache the buffer (texture buffer
+	// attachments, sizes) must compare this counter, not the object name (mission switch)
+	staticBufferGeneration++;
 	qglGenBuffers( 1, &staticVertexBuffer );
 	qglGenBuffers( 1, &staticIndexBuffer );
 	qglGenBuffers( 1, &staticShadowBuffer );
@@ -428,6 +432,10 @@ GPU skinning: binds the range of the dynamic vertex buffer given by handle as th
 */
 int idVertexCache::GetDynamicBufferGeneration() const {
 	return dynamicBufferGeneration;
+}
+
+int idVertexCache::GetStaticBufferGeneration() const {
+	return staticBufferGeneration;
 }
 
 void idVertexCache::BeginVertexCopies( GLuint srcBuffer ) {

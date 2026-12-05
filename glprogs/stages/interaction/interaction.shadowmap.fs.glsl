@@ -19,6 +19,7 @@ Project: The Dark Mod (http://www.thedarkmod.com/)
 #define STGATILOV_USEGATHER 1
 
 out vec4 FragColor;
+uniform int u_shadowCapture;	// r_shadowCapture: output the shadow term of this light only (R = lit, G = drawn)
 
 #pragma tdm_include "stages/interaction/interaction.common.fs.glsl"
 #define TDM_allow_ARB_texture_gather STGATILOV_USEGATHER
@@ -34,9 +35,12 @@ uniform vec3 u_globalViewOrigin;
 uniform vec3 u_globalLightOrigin;
 uniform sampler2D u_depthTexture;	// scene depth, for the contact ray march
 uniform vec2 u_shadowMapContactCrease;	// (1 = march only in creases measured from the depth buffer, 0 = everywhere; ring radius in world units)
+uniform vec2 u_shadowMapContactCone;	// (growth of the contact cone per world unit along the ray; radius around the light origin where nothing blocks)
 uniform vec2 u_shadowMapContactBlur;	// (radius of the occlusion blur on the surface in world units, 0 = off; weight of the darkest sample vs the mean)
 uniform float u_shadowMapContactThickness;	// assumed thickness of visible surfaces, world units
 uniform vec3 u_shadowMapContact;	// (strength, ray length in world units, number of steps)
+uniform int u_screenSoft;	// 1 = the soft shadow was computed in screen space (r_shadowMapScreenSoft), read it from u_screenSoftTexture
+uniform sampler2D u_screenSoftTexture;
 
 in vec3 var_LightDirWorld;
 
@@ -54,6 +58,8 @@ void main() {
 	if (props.localN.z < 0.0)	// #5862: reverse-sided material with Z < 0 normalmap
 		worldNormal = -worldNormal;
 
+	float captureShadow = 1.0;
+	float captureGap = 0.0;
 	if (checkFlag(u_flags, SFL_INTERACTION_SHADOWS)) {
 		vec3 dirToLight = -var_LightDirWorld;
 		if (checkFlag(u_flags, SFL_INTERACTION_PARALLAX_OFFSET_EXTERNAL_SHADOWS))
@@ -63,12 +69,20 @@ void main() {
 		vec3 dirToLightDx = dFdx(dirToLight);
 		vec3 dirToLightDy = dFdy(dirToLight);
 		bool cullFrontMode = checkFlag(u_flags, SFL_INTERACTION_SHADOW_MAP_CULL_FRONT);
-		float shadowsCoeff = computeShadowMapCoefficient(
-			dirToLight, worldNormal,
-			u_shadowMap, u_shadowRect,
-			u_softShadowsQuality, u_softShadowsRadius,
-			cullFrontMode
-		);
+		g_shadowMapCullFrontMargin = checkFlag(u_flags, SFL_INTERACTION_ENTITY_RECEIVER) ? SHADOWMAP_CULLFRONT_MARGIN_ENTITY : SHADOWMAP_CULLFRONT_MARGIN_WORLD;
+		float shadowsCoeff;
+		if (u_screenSoft != 0 && !checkFlag(u_flags, SFL_INTERACTION_PARALLAX_OFFSET_EXTERNAL_SHADOWS)) {
+			vec2 screenSoft = texelFetch(u_screenSoftTexture, ivec2(gl_FragCoord.xy), 0).rg;
+			shadowsCoeff = screenSoft.r;
+			captureGap = screenSoft.g;
+		} else {
+			shadowsCoeff = computeShadowMapCoefficient(
+				dirToLight, worldNormal,
+				u_shadowMap, u_shadowRect,
+				u_softShadowsQuality, u_softShadowsRadius,
+				cullFrontMode
+			);
+		}
 		if (checkFlag(u_flags, SFL_INTERACTION_SHADOW_MAP_CONTACT) && shadowsCoeff > 0.02) {
 			// screen-space ray march towards the light: a surface which is visible and lies between the pixel and the light shadows it,
 			// no matter what the shadow map says (it leaks in creases and seams). This can only darken.
@@ -108,11 +122,13 @@ void main() {
 					u_depthTexture, u_projectionMatrix,
 					P_v, N_v, lightPos_v, u_shadowMapContact.y, int(u_shadowMapContact.z + 0.5),
 					contactNoise,
-					0.5 * pixSize, 1.0 - 0.5 * pixSize, u_shadowMapContactThickness, u_shadowMapContactBlur.x, u_shadowMapContactBlur.y
+					0.5 * pixSize, 1.0 - 0.5 * pixSize, u_shadowMapContactThickness, u_shadowMapContactBlur.x, u_shadowMapContactBlur.y,
+					u_shadowMapContactCone.x, u_shadowMapContactCone.y
 				);
 				shadowsCoeff = min(shadowsCoeff, 1.0 - u_shadowMapContact.x * contactFade * occlusion);
 			}
 		}
+		captureShadow = shadowsCoeff;
 		if (u_shadowMapDebug == 0) {
 			FragColor.rgb *= shadowsCoeff;
 		} else {
@@ -124,6 +140,9 @@ void main() {
 				// red = lit but within the error margin band (depth compare is ambiguous)
 				float state = debugShadowMapCenter(dirToLight, worldNormal, u_shadowMap, u_shadowRect, cullFront).x;
 				dbg = state < 0.5 ? vec3(0.0) : (state < 1.5 ? vec3(1.0) : (state < 2.5 ? vec3(1.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+			} else if (u_shadowMapDebug == 6) {
+				// penumbra layers: red = wide pass lit, green = near pass lit (1 where the near pass is not used), blue = separation of the layers
+				dbg = g_penumbraDebug;
 			} else if (u_shadowMapDebug == 5) {
 				// absolute error margin of depth compare in shadow map texels (white = 50 texels)
 				dbg = vec3(debugShadowMapCenter(dirToLight, worldNormal, u_shadowMap, u_shadowRect, cullFront).y / 50.0);
@@ -132,4 +151,6 @@ void main() {
 		}
 	}
 	FragColor.a = 1.0;
+	if (u_shadowCapture != 0)
+		FragColor = vec4(captureShadow, 1.0, captureGap, 1.0);
 }

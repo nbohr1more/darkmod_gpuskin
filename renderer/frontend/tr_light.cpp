@@ -410,7 +410,7 @@ viewLight_t *R_SetLightDefViewLight( idRenderLightLocal *light ) {
 	if ( !r_shadows.GetInteger() || vLight->noShadows || !shader->LightCastsShadows() )
 		vLight->shadows = LS_NONE;
 	else {
-		if ( r_shadows.GetInteger() == 1 || tooBigForShadowMaps )
+		if ( r_shadows.GetInteger() != 2 || tooBigForShadowMaps )
 			vLight->shadows = LS_STENCIL;
 		else
 			vLight->shadows = LS_MAPS;
@@ -1132,7 +1132,7 @@ void R_AddLightSurfaces( void ) {
 		}
 
 		// add the prelight shadows for the static world geometry
-		if ( light->parms.prelightModel && r_useOptimizedShadows.GetBool() && vLight->shadows == LS_STENCIL ) {
+		if ( light->parms.prelightModel && r_useOptimizedShadows.GetBool() && !R_SoftShadowsWedgeMode() && vLight->shadows == LS_STENCIL ) {
 			srfTriangles_t	*tri = light->parms.prelightModel->Surface( 0 )->geometry;
 
 			// these shadows will all have valid bounds, and can be culled normally

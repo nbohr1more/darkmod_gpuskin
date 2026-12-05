@@ -926,6 +926,14 @@ void idRenderWorldLocal::RenderScene( const renderView_t &renderView ) {
 		PutAllInteractionsIntoTable(true);
 		r_useInteractionTable.ClearModified();
 	}
+	// interactions (shadow volumes / shadow map tris) are made for the current shadow mode: remake them when it changes from the console
+	// (r_shadows is also cleared by FrameBufferManager, so its modified flag cannot be used here)
+	static int lastShadowsMode = -1;
+	const int shadowsMode = r_shadows.GetInteger();
+	if ( lastShadowsMode >= 0 && lastShadowsMode != shadowsMode ) {
+		R_ReCreateWorldReferences();
+	}
+	lastShadowsMode = shadowsMode;
 
 	// stgatilov #6546: process light queries from game on CPU
 	if ( lightQuerySystem ) {

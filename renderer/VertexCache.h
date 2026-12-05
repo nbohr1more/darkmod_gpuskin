@@ -107,6 +107,8 @@ public:
 	// usage: BeginVertexCopies( src ), any number of CopyToVertexRange, EndVertexCopies
 	// changes every time the dynamic buffers are recreated (resized)
 	int				GetDynamicBufferGeneration() const;
+	// changes every time the static buffers are recreated (level load)
+	int				GetStaticBufferGeneration() const;
 	void			BeginVertexCopies( GLuint srcBuffer );
 	bool			CopyToVertexRange( GLintptr srcOffset, vertCacheHandle_t handle );
 	void			EndVertexCopies();

@@ -35,6 +35,8 @@ Project: The Dark Mod (http://www.thedarkmod.com/)
 #define SFL_INTERACTION_ALPHA_SHADOW					0x1000000
 // shadow maps: screen-space ray march towards the light (visible geometry in the depth buffer) can only add shadow: corrects light leaks
 #define SFL_INTERACTION_SHADOW_MAP_CONTACT				0x2000000
+// the surface belongs to the local list (moveable entities), not to the global one (static world): they have their own cull-front margin
+#define SFL_INTERACTION_ENTITY_RECEIVER					0x4000000
 
 bool checkFlag(int flags, int mask) {
 	return (flags & mask) != 0;

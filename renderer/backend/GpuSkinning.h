@@ -118,6 +118,11 @@ public:
 	// backend: draws shadow volume of the surface, surf->shadowCache is handle of the mesh, surf->ambientCache is skinned vertices
 	void DrawShadowVolume( const drawSurf_t *surf, const idVec3 &localLightOrigin );
 
+	// GPU penumbra wedges (r_shadows 3)
+	void InitWedgeProgram( GLSLProgram *program );
+	bool BeginWedgeDraw();
+	void DrawShadowWedge( GLSLProgram *program, const drawSurf_t *surf, const idVec3 &localLightOrigin );
+
 	// r_gpuShadowsDynamic: non-skinned surfaces (moving props with static vertices) can have GPU shadow volumes too
 	// frontend: registers topology of the surface (copied, once), returns false if the shadow cannot be done on GPU
 	// the mesh handle is then used as shadowCache of the drawSurf, like for skinned surfaces
@@ -144,6 +149,8 @@ private:
 		bool glReady = false;
 		std::vector<glIndex_t> ownIndexes;	// topologyOnly meshes keep their own copy of data
 		std::vector<int> ownSilEdges;
+		const void *srcIndexes = nullptr;	// topologyOnly: identity of the source surface at the time of the copy
+		const void *srcSilEdges = nullptr;
 	};
 	struct Job {
 		MeshEntry *mesh;
@@ -166,6 +173,7 @@ private:
 	std::unordered_map<const srfTriangles_t *, int> topoMeshes;	// surface -> index in meshes (topologyOnly), under meshMutex
 	std::atomic<int> numTopoMeshes{0};
 	void FreeMeshLocked( int index );
+	void ClearTopologyLocked();	// forgets all topology copies (level change)
 
 	std::mutex jobMutex;
 	std::vector<Job> pendingJobs;		// being filled by frontend
@@ -184,6 +192,7 @@ private:
 	GLuint shadowStaticVertTexture = 0;	// static vertex buffer as texture buffer (surfaces with static ambient cache)
 	bool shadowStaticUsable = false;
 	GLuint shadowStaticObject = 0;
+	int shadowStaticGeneration = -1;	// generation of the static vertex buffer attached to shadowStaticVertTexture
 	bool shadowWarned = false;
 	int shadowBufferGeneration = -1;	// generation of dynamic vertex buffer which is attached to shadowVertTexture
 	bool shadowBufferUsable = false;
@@ -219,6 +228,7 @@ private:
 	void LoadTangentsProgram( GLSLProgram *program );
 	void LoadDirectProgram( GLSLProgram *program );
 	void LoadShadowProgram( GLSLProgram *program );
+	void EnsureShadowBuffers();
 };
 
 extern GpuSkinning gpuSkinning;

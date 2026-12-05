@@ -13,8 +13,9 @@ Project: The Dark Mod (http://www.thedarkmod.com/)
 
 ******************************************************************************/
 
-float computeMaxBlurAxisLength(float resolutionY, float softQuality) {
-	float avgSampleDistInPixels = 6 * max(1e-3 * resolutionY, 1.0);
+// sampleDistBase = r_stencilSoftMaxBlur (6 = the original constant): the blur radius limit in pixels is sampleDistBase * sqrt(quality) at 1000 px height
+float computeMaxBlurAxisLength(float resolutionY, float softQuality, float sampleDistBase) {
+	float avgSampleDistInPixels = sampleDistBase * max(1e-3 * resolutionY, 1.0);
 	float maxBlurAxisLength = avgSampleDistInPixels * sqrt(0.0 + softQuality);
 	return maxBlurAxisLength;
 }

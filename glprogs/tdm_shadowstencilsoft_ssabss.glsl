@@ -132,12 +132,15 @@ float contactCreaseFactor(
 float ssabssContactOcclusion(
 	sampler2D depthTexture, mat4 projectionMatrix,
 	vec3 P_v, vec3 N_v, vec3 lightPos_v, float maxDist, int steps, float noise,
-	vec2 uvMin, vec2 uvMax, float thicknessBase
+	vec2 uvMin, vec2 uvMax, float thicknessBase, float baseRadius, float coneSlope, float lightRadius
 ) {
 	float lightDist = max(length(lightPos_v - P_v), 1e-3);
 	vec3 L_dir = (lightPos_v - P_v) / lightDist;
 	// the ray never reaches the light: beyond it there are things which cannot shadow the pixel (a light is often inside of a small object)
 	maxDist = min(maxDist, 0.8 * lightDist);
+	// two directions perpendicular to the ray: the samples of the cone are spread over the disk spanned by them
+	vec3 coneA = normalize(abs(L_dir.y) < 0.9 ? cross(L_dir, vec3(0.0, 1.0, 0.0)) : cross(L_dir, vec3(1.0, 0.0, 0.0)));
+	vec3 coneB = cross(L_dir, coneA);
 	// Every decision is a smooth function (no hit / miss tests): a binary test per sample with a different noise value for
 	// every pixel gives stipple and bands, a smooth one only moves the edge of the occlusion a little
 	float transmittance = 1.0;
@@ -146,6 +149,16 @@ float ssabssContactOcclusion(
 		float frac = (float(i) + 0.5 + (noise - 0.5) * 0.25) / float(steps);
 		float t = maxDist * frac * sqrt(frac);	// denser near the receiver
 		vec3 Q_v = P_v + t * L_dir;
+
+		// Soft contact shadow as a cone: the sample is moved sideways inside of a disk which grows with the distance along the ray.
+		// The angles and radii depend only on the step number (not on the pixel): no stipple, neighbors agree, and the
+		// samples of all steps together average the occlusion over the whole cone with a single march.
+		float coneRadius = baseRadius + coneSlope * t;
+		float ang = float(i) * 2.399963;
+		float rad = sqrt(fract(0.5 + float(i) * 0.7548777));
+		vec3 off = (cos(ang) * coneA + sin(ang) * coneB) * (coneRadius * rad);
+		off -= N_v * min(dot(off, N_v), 0.0);	// not below the tangent plane of the receiver
+		Q_v += off;
 
 		vec4 clip = projectionMatrix * vec4(Q_v, 1.0);
 		if (clip.w <= 0.0)
@@ -167,11 +180,16 @@ float ssabssContactOcclusion(
 		if (wDepth > 0.001) {
 			vec3 diff = viewPosFromUvDepth(projectionMatrix, uv, sceneDepth) - P_v;
 			float dist3D = max(length(diff), 1e-3);
+			float distToLight = length(P_v + diff - lightPos_v);
 			// the same conditions as for the blocker search, but smooth: above the tangent plane of the receiver, on the light side,
 			// and the surface is not close to the light itself (candle holder, lamp body, or whatever the light is attached to)
 			float wGeom = smoothstep(0.04, 0.12, dot(N_v, diff) / dist3D)
 				* smoothstep(0.35, 0.6, dot(L_dir, diff) / dist3D)
-				* smoothstep(0.2 * lightDist, 0.3 * lightDist, length(P_v + diff - lightPos_v));
+				* smoothstep(0.2 * lightDist, 0.3 * lightDist, distToLight);
+			// whatever is attached to the light is within lightRadius (world units) of its origin: never a blocker, whatever its size
+			// (the proximity rule is applied to the visible surface point, so anything else in front of the receiver still blocks)
+			if (lightRadius > 0.0)
+				wGeom *= smoothstep(lightRadius, 2.0 * lightRadius, distToLight);
 			// the farther along the ray, the weaker
 			float w = wDepth * wGeom * (1.0 - smoothstep(0.5, 1.0, frac));
 			transmittance *= 1.0 - w;
@@ -180,30 +198,16 @@ float ssabssContactOcclusion(
 	return 1.0 - transmittance;
 }
 
-// The same, averaged over the receiver position moved by blurRadius (world units) along the tangent plane: a blur of the occlusion
-// on the surface, which softens the edges of the contact halo. Costs 5 marches, each with about half of the steps.
+// Contact occlusion with soft edges: one march whose samples fill a cone (see above), the size of the cone is blurRadius (world units,
+// at the receiver) + coneSlope per world unit along the ray. 0 and 0 = a hard ray. One march replaces the old blur which needed 5 marches.
+// darkBias leans the result dark: the transmittance is raised to the power 1 + 0.5 * darkBias (0 = no change, 2 = squared)
 float ssabssContactOcclusionBlurred(
 	sampler2D depthTexture, mat4 projectionMatrix,
 	vec3 P_v, vec3 N_v, vec3 lightPos_v, float maxDist, int steps, float noise,
-	vec2 uvMin, vec2 uvMax, float thicknessBase, float blurRadius, float darkBias
+	vec2 uvMin, vec2 uvMax, float thicknessBase, float blurRadius, float darkBias, float coneSlope, float lightRadius
 ) {
-	if (blurRadius <= 0.0)
-		return ssabssContactOcclusion(depthTexture, projectionMatrix, P_v, N_v, lightPos_v, maxDist, steps, noise, uvMin, uvMax, thicknessBase);
-	vec3 T = normalize(abs(N_v.y) < 0.9 ? cross(N_v, vec3(0.0, 1.0, 0.0)) : cross(N_v, vec3(1.0, 0.0, 0.0)));
-	vec3 B = cross(N_v, T);
-	int s = max(4, steps / 2);
-	float center = ssabssContactOcclusion(depthTexture, projectionMatrix, P_v, N_v, lightPos_v, maxDist, s, noise, uvMin, uvMax, thicknessBase);
-	float sum = 0.4 * center;
-	float maxOcc = center;
-	vec3 offs[4] = vec3[4](T, -T, B, -B);
-	for (int i = 0; i < 4; i++) {
-		vec3 Pi = P_v + offs[i] * blurRadius;
-		float o = ssabssContactOcclusion(depthTexture, projectionMatrix, Pi, N_v, lightPos_v, maxDist, s, noise, uvMin, uvMax, thicknessBase);
-		sum += 0.15 * o;
-		maxOcc = max(maxOcc, o);
-	}
-	// darkBias is the weight of the darkest sample against the weighted mean (weight 1): 2 = leans dark 2 to 1, 0 = plain mean
-	return (sum + darkBias * maxOcc) / (1.0 + darkBias);
+	float occlusion = ssabssContactOcclusion(depthTexture, projectionMatrix, P_v, N_v, lightPos_v, maxDist, steps, noise, uvMin, uvMax, thicknessBase, blurRadius, coneSlope, lightRadius);
+	return 1.0 - pow(max(1.0 - occlusion, 0.0), 1.0 + 0.5 * darkBias);
 }
 
 // penumbra size factor (0..1, relative to the far field penumbra) for a blocker at the given distance from the receiver

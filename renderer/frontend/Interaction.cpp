@@ -19,6 +19,9 @@ Project: The Dark Mod (http://www.thedarkmod.com/)
 #include "renderer/tr_local.h"
 #include "renderer/backend/GpuSkinning.h"
 #include "renderer/frontend/Interaction.h"
+#include <set>
+#include <string>
+#include <mutex>
 
 /*
 ===========================================================================
@@ -1180,7 +1183,7 @@ void idInteraction::CreateInteraction( const idRenderModel *model ) {
 		}
 
 		if ( genShadows ) {
-			bool precomputedStencil = ( lightDef->parms.prelightModel && model->IsStaticWorldModel() && r_useOptimizedShadows.GetBool() );
+			bool precomputedStencil = ( lightDef->parms.prelightModel && model->IsStaticWorldModel() && r_useOptimizedShadows.GetBool() && !R_SoftShadowsWedgeMode() );
 			if ( lightDef->shadows == LS_STENCIL && !precomputedStencil && r_stencilAlphaShadows.GetBool()
 				// forceShadows surfaces are treated like perforated ones: alpha-tested if they have alpha stages, solid casters in the alpha page otherwise
 				&& ( shader->Coverage() == MC_PERFORATED || shader->TestMaterialFlag( MF_FORCESHADOWS ) )
@@ -1203,13 +1206,13 @@ void idInteraction::CreateInteraction( const idRenderModel *model ) {
 					// so here we only make a placeholder which has the numbers of vertices to draw
 					int gpuEdges = 0, gpuTris = 0;
 					bool gpuVolume = false;
-					if ( r_skinGpuShadows.GetBool() && tri->skinJoints != NULL && gpuSkinning.GetShadowTopology( tri->skinnedSource, gpuEdges, gpuTris ) ) {
+					const bool wedgeMode = R_SoftShadowsWedgeMode() > 0;
+					if ( ( r_skinGpuShadows.GetBool() || wedgeMode ) && tri->skinJoints != NULL && gpuSkinning.GetShadowTopology( tri->skinnedSource, gpuEdges, gpuTris ) ) {
 						gpuVolume = true;
-					} else if ( r_gpuShadowsDynamic.GetBool() && tri->skinJoints == NULL && !tri->deformedSurface
+					} else if ( ( r_gpuShadowsDynamic.GetBool() || wedgeMode ) && tri->skinJoints == NULL && !tri->deformedSurface
 						&& tri->ambientCache.isStatic && tri->ambientCache.IsValid()	// vertices were uploaded at load time and are read from the static buffer
-						&& tri->numIndexes / 3 <= r_gpuShadowsDynamicMaxTris.GetInteger()
-						&& !entityDef->parms.hModel->IsStaticWorldModel() && entityDef->parms.hModel->IsDynamicModel() == DM_STATIC ) {
-						// moving prop: the volume has to be rebuilt whenever the entity or the light moves
+						&& ( wedgeMode || ( tri->numIndexes / 3 <= r_gpuShadowsDynamicMaxTris.GetInteger() && !entityDef->parms.hModel->IsStaticWorldModel() && entityDef->parms.hModel->IsDynamicModel() == DM_STATIC ) ) ) {
+						// static/moving mesh: the volume is generated on GPU from static vertices + topology
 						vertCacheHandle_t topo;
 						gpuVolume = gpuSkinning.GetDynamicShadowTopology( tri, topo, gpuEdges, gpuTris );
 					}
@@ -1223,6 +1226,22 @@ void idInteraction::CreateInteraction( const idRenderModel *model ) {
 						marker->bounds.Clear();
 						sint->shadowVolumeTris = marker;
 					} else {
+						if ( wedgeMode && r_softShadowsWedgeLog.GetBool() ) {
+							// why this caster has no wedges (it gets the filtered stencil fallback), once per model and reason
+							static std::set<std::string> logged;
+							static std::mutex loggedMutex;
+							const bool skinned = tri->skinJoints != NULL;
+							const bool staticVerts = tri->ambientCache.isStatic && tri->ambientCache.IsValid();
+							char reason[512];
+							idStr::snPrintf( reason, sizeof( reason ),
+								"%s: skinned=%d skinGpuTopology=%d deformed=%d staticAmbient=%d (isStatic=%d valid=%d) staticWorld=%d dynModel=%d silEdges=%d tris=%d",
+								entityDef->parms.hModel->Name(), (int)skinned, (int)( skinned && tri->skinnedSource.IsSkinnedBuffer() ), (int)tri->deformedSurface,
+								(int)staticVerts, (int)tri->ambientCache.isStatic, (int)tri->ambientCache.IsValid(),
+								(int)entityDef->parms.hModel->IsStaticWorldModel(), (int)entityDef->parms.hModel->IsDynamicModel(), tri->numSilEdges, tri->numIndexes / 3 );
+							std::lock_guard<std::mutex> lock( loggedMutex );
+							if ( logged.insert( reason ).second )
+								common->Printf( "r_softShadowsWedgeLog: CPU shadow volume (no wedges) for %s\n", reason );
+						}
 						// this is the only place during gameplay (outside the utilities) that R_CreateShadowVolume() is called
 						sint->shadowVolumeTris = R_CreateShadowVolume( entityDef, tri, lightDef, shadowGen, sint->cullInfo );
 					}
