@@ -38,7 +38,7 @@ float softShadowBlurAngle(float radius, float gap, float blockerZ, float lightDi
 // r_shadowMapCullFront: the map holds back faces, a pixel is shadowed by a back face up to this share of the normal error margin BEHIND it.
 // That also shadows thin double-sided surfaces (a feather) by their own back face: acne / dark surface. Lower = less of that, but more light
 // leaks next to contact. 0.5 = original. Negative = back faces behind the pixel are never blockers (the usual depth test).
-// Static world surfaces use _WORLD (they hold the contact leaks), moveable entities use _ENTITY (they are often thin: feathers, cloth, leaves)
+// Static world surfaces use _WORLD, moveable entities use _ENTITY (they are often thin: feathers, cloth, leaves)
 #define SHADOWMAP_CULLFRONT_MARGIN_WORLD 0.5
 #define SHADOWMAP_CULLFRONT_MARGIN_ENTITY -0.0995
 float g_shadowMapCullFrontMargin = SHADOWMAP_CULLFRONT_MARGIN_WORLD;	// set by the caller

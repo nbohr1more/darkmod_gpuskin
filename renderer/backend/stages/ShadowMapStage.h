@@ -53,6 +53,10 @@ private:
 	void End();
 
 	bool ShouldDrawSurf( const drawSurf_t *surf ) const;
+	bool cullFrontModelsOnly = false;	// r_shadowMapCullFront 2 or 3
+	float cullFrontModelScale = 1.0f;	// depth scale of back-face casters (pull towards the light)
+	float currentDepthScale = 1.0f;
+	bool cullFrontKeepInline = false;	// mode 2: inline map models keep both faces
 	void DrawLightInteractions( const drawSurf_t *surfs );
 	void DrawSurf( const drawSurf_t * drawSurf );
 	void IssueDrawCommand( const drawSurf_t *surf, const shaderStage_t *stage );

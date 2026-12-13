@@ -68,11 +68,7 @@ struct InteractionStage::Uniforms : GLSLUniformGroup {
 	DEFINE_UNIFORM( int, alphaSoftShadowsQuality )
 	DEFINE_UNIFORM( float, softShadowsRadius )
 	DEFINE_UNIFORM( int, shadowMapDebug )
-	DEFINE_UNIFORM( vec3, shadowMapContact )
 	DEFINE_UNIFORM( float, softShadowsFilter )
-	DEFINE_UNIFORM( float, shadowMapContactThickness )
-	DEFINE_UNIFORM( vec2, shadowMapContactBlur )
-	DEFINE_UNIFORM( vec2, shadowMapContactCone )
 	DEFINE_UNIFORM( float, stencilSoftMaxBlur )
 	DEFINE_UNIFORM( float, lightRadiusScale )
 	DEFINE_UNIFORM( float, shadowMapMinAngle )
@@ -90,8 +86,6 @@ struct InteractionStage::Uniforms : GLSLUniformGroup {
 	DEFINE_UNIFORM( float, ssabssWidthScale )
 	DEFINE_UNIFORM( int, shadowCapture )
 	DEFINE_UNIFORM( float, wedgeFallbackInner )
-	DEFINE_UNIFORM( vec2, shadowMapContactCrease )
-	DEFINE_UNIFORM( vec2, shadowMapSsaoFade )
 	DEFINE_UNIFORM( vec4, shadowRect )
 	DEFINE_UNIFORM( sampler, stencilTexture )
 	DEFINE_UNIFORM( sampler, depthTexture )
@@ -238,13 +232,6 @@ void InteractionStage::DrawInteractions( const viewDef_t *viewDef, const viewLig
 
 	// bind the vertex and fragment program
 	ChooseInteractionProgram( vLight, list == DSL_TRANSLUCENT, lightFlags );
-	// surfaces with noSelfShadow live in the local list: they must not be darkened by
-	// the screen-space contact march, since it would see their own geometry as blockers
-	{
-		extern idCVarBool r_shadowMapContactSkipNoSelfShadow;
-		if ( list == DSL_LOCAL && r_shadowMapContactSkipNoSelfShadow )
-			lightFlags &= ~SFL_INTERACTION_SHADOW_MAP_CONTACT;
-	}
 	if ( list != DSL_GLOBAL )
 		lightFlags |= SFL_INTERACTION_ENTITY_RECEIVER;
 	if ( vLight->lightShader->IsCubicLight() )
@@ -380,16 +367,6 @@ void InteractionStage::BindShadowTexture( const TiledCustomMipmapStage *stencilS
 	if ( vLight->shadowMapPage.width > 0 ) {
 		GL_SelectTexture( TU_SHADOW_MAP );
 		globalImages->shadowAtlas->Bind();
-		extern idCVar r_shadowMapContact;
-		if ( r_shadowMapContact.GetFloat() > 0.0f && R_EarlyDepthAvailable( viewDef ) ) {
-			// scene depth for the contact ray march: only worldspawn / brush geometry if r_shadowMapContactWorldOnly (see DepthStage)
-			GL_SelectTexture( TU_SHADOW_DEPTH );
-			if ( R_ContactUsesWorldDepth( viewDef ) ) {
-				globalImages->worldDepthImage->Bind();
-			} else {
-				globalImages->currentDepthImage->Bind();
-			}
-		}
 	} else {
 		GL_SelectTexture( TU_SHADOW_DEPTH );
 		globalImages->currentDepthImage->Bind();
@@ -436,25 +413,9 @@ void InteractionStage::ChooseInteractionProgram( const viewLight_t *vLight, bool
 		v.w /= 6 * r_shadowMapSize.GetFloat();
 		uniforms->shadowRect.Set( v );
 	}
-	extern idCVarBool r_shadowMapCullFront;
-	if ( r_shadowMapCullFront.GetBool() ) {
+	extern idCVar r_shadowMapCullFront;
+	if ( r_shadowMapCullFront.GetInteger() == 1 ) {	// 2 (models only): the maps hold front faces of the world, the normal bias applies
 		lightFlags |= SFL_INTERACTION_SHADOW_MAP_CULL_FRONT;
-		extern idCVar r_shadowMapContact, r_shadowMapContactDist, r_shadowMapContactSteps;
-		extern idCVar r_shadowMapContactCreaseMode, r_shadowMapContactCreaseRadius;
-		if ( r_shadowMapContact.GetFloat() > 0.0f && doShadows && vLight->shadowMapPage.width > 0 && R_EarlyDepthAvailable( viewDef ) ) {
-			lightFlags |= SFL_INTERACTION_SHADOW_MAP_CONTACT;
-			extern idCVar r_shadowMapContactThickness, r_shadowMapContactBlur, r_shadowMapContactBlurDark, r_shadowMapContactCone, r_shadowMapContactLightRadius;
-			uniforms->shadowMapContactBlur.Set( r_shadowMapContactBlur.GetFloat(), r_shadowMapContactBlurDark.GetFloat() );
-			uniforms->shadowMapContactCone.Set( r_shadowMapContactCone.GetFloat(), r_shadowMapContactLightRadius.GetFloat() );
-			uniforms->shadowMapContactThickness.Set( r_shadowMapContactThickness.GetFloat() );
-			uniforms->shadowMapContactCrease.Set( (float)r_shadowMapContactCreaseMode.GetInteger(), r_shadowMapContactCreaseRadius.GetFloat() );
-			uniforms->shadowMapContact.Set( r_shadowMapContact.GetFloat(), r_shadowMapContactDist.GetFloat(), (float)r_shadowMapContactSteps.GetInteger() );
-			// the march is expensive and leaks are small far away: it is applied near the viewer and fades out smoothly with the distance
-			extern idCVar r_shadowMapCullFrontSsaoLeakNear, r_shadowMapCullFrontSsaoLeakDist;
-			float fadeEnd = r_shadowMapCullFrontSsaoLeakDist.GetFloat();
-			float fadeStart = fadeEnd > 0.0f ? idMath::Fmin( r_shadowMapCullFrontSsaoLeakNear.GetFloat(), fadeEnd * 0.99f ) : 0.0f;
-			uniforms->shadowMapSsaoFade.Set( fadeStart, fadeEnd );
-		}
 	}
 
 	if ( doShadows && ( vLight->globalShadows || vLight->localShadows ) && !viewDef->IsLightGem() ) {
@@ -794,17 +755,6 @@ void InteractionStage::PrepareDrawCommand( drawInteraction_t *din, int flags ) {
 	if ( r_useBumpmapLightTogglingFix.GetBool() && !din->surf->material->ShouldCreateBackSides() )
 		flags |= SFL_INTERACTION_BUMPMAP_LIGHT_TOGGLING_FIX;
 
-	if ( flags & SFL_INTERACTION_SHADOW_MAP_CONTACT ) {
-		extern idCVar r_shadowMapContactWorldOnly;
-		int worldMode = r_shadowMapContactWorldOnly.GetInteger();
-		if ( worldMode > 0 ) {
-			int worldMask = ( worldMode >= 2 ) ? DSF_WORLD_GEOMETRY : ( DSF_WORLD_GEOMETRY | DSF_INLINE_MAP_MODEL );
-			if ( !( din->surf->dsFlags & worldMask ) ) {
-				flags &= ~SFL_INTERACTION_SHADOW_MAP_CONTACT;
-			}
-		}
-	}
-
 	uniforms->flags.Set( flags );
 
 	RB_DrawElementsWithCounters( din->surf, DCK_INTERACTION );
@@ -1071,7 +1021,7 @@ bool InteractionStage::FillScreenSoftShadow( const viewDef_t *viewDef, const vie
 	rect.w /= 6 * r_shadowMapSize.GetFloat();
 
 	extern idCVar r_softShadowsFilter, r_softShadowsWedgeMinAngle, r_shadowMapMinBlurTexels, r_stencilSoftMaxBlur;
-	extern idCVarBool r_shadowMapCullFront;
+	extern idCVar r_shadowMapCullFront;
 	extern idCVar r_softShadowsWedgeRadiusScale, r_softShadowsScreenMinBlurPx, r_softShadowsScreenBlurQuad, r_softShadowsOverlapDarken, r_softShadowsScreenFallback, r_softShadowsScreenFarBlend, r_softShadowsBlockerSteps, r_softShadowsBlockerCone, r_softShadowsBlockerBias, r_softShadowsWedgeMinAngle, r_softShadowsPenumbraCap, r_stencilSoftWidthScale, r_shadowMapScreenSoftWidthScale;
 
 	// pass 1: hard shadow + blocker gap
@@ -1097,7 +1047,7 @@ bool InteractionStage::FillScreenSoftShadow( const viewDef_t *viewDef, const vie
 		mu->softShadowsRadius.Set( r_softShadowsRadius.GetFloat() );
 		const int maskTaps = idMath::ClampInt( 1, r_softShadowsQuality.GetInteger(), idMath::Imax( r_shadowMapScreenSoftTaps.GetInteger(), 1 ) );
 		mu->softShadowsQuality.Set( maskTaps );
-		mu->cullFront.Set( r_shadowMapCullFront.GetBool() ? 1 : 0 );
+		mu->cullFront.Set( r_shadowMapCullFront.GetInteger() == 1 ? 1 : 0 );
 		mu->softShadowsFilter.Set( r_softShadowsFilter.GetInteger() );
 		mu->lightRadiusScale.Set( r_softShadowsWedgeRadiusScale.GetFloat() );
 		mu->shadowMapMinAngle.Set( idMath::Fmax( r_softShadowsWedgeMinAngle.GetFloat(), 0.0f ) );

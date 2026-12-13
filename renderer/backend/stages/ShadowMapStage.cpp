@@ -21,94 +21,28 @@ Project: The Dark Mod (http://www.thedarkmod.com/)
 #include "renderer/backend/GLSLUniforms.h"
 #include "renderer/backend/GLSLProgramManager.h"
 
-idCVarBool r_shadowMapCullFront(
-	"r_shadowMapCullFront", "0", CVAR_ARCHIVE | CVAR_RENDERER,
-	"Cull front faces in shadow maps"
+idCVar r_shadowMapCullFront(
+	"r_shadowMapCullFront", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER,
+	"Cull front faces in shadow maps (shadow maps hold back faces, fewer self-shadow artifacts)\n"
+	"0 - off, 1 - all geometry (contact leaks at world creases)\n"
+	"2 - only models (func_static / moveable models, AI, items): worldspawn and brush/patch entities keep both faces\n"
+	"3 - like 2, plus brush/patch entities (inline func_static, movers, doors): only worldspawn keeps both faces\n"
+	"In modes 2 and 3 the lighting shader uses its normal bias, so the world cannot leak at creases",
+	0, 3, idCmdSystem::ArgCompletion_Integer<0, 3>
 );
-idCVar r_shadowMapCullFrontSsaoLeakNear(
-	"r_shadowMapCullFrontSsaoLeakNear", "300", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"With r_shadowMapContact: the contact shadows are fully applied within this distance of the player (world units),\n"
-	"then fade out smoothly to nothing at r_shadowMapCullFrontSsaoLeakDist.",
-	0.0f, 100000.0f
+idCVar r_shadowMapCullFrontPull(
+	"r_shadowMapCullFrontPull", "2.0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
+	"With r_shadowMapCullFront 2 or 3: the back faces held in the shadow map are moved towards the light by this multiple of the shadow map depth error margin "
+	"(at normal incidence), so that surfaces touching a model (floor under a coin, crate under a candle) are shadowed instead of leaking. "
+	"Too high: thin models (coins, glass) shadow themselves; too low: light leaks at contact. 0 = off.",
+	0.0f, 20.0f
 );
-idCVar r_shadowMapCullFrontSsaoLeakDist(
-	"r_shadowMapCullFrontSsaoLeakDist", "1200", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"Distance from the player (world units) at which r_shadowMapContact is fully faded out and skipped. 0 - no limit.",
-	0.0f, 100000.0f
-);
-idCVar r_shadowMapContact(
-	"r_shadowMapContact", "1", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"Shadow maps: screen-space contact shadows. A ray is marched from every lit pixel towards the light through the depth buffer, and if a visible surface is found in the way, the pixel is shadowed.\n"
-	"This corrects light leaks which the shadow map itself cannot (it can only add shadow). The value is the strength (0 = off). Fades out with the distance, see r_shadowMapCullFrontSsaoLeakNear / Dist.",
-	0.0f, 1.0f
-);
-idCVar r_shadowMapContactDist(
-	"r_shadowMapContactDist", "24", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"r_shadowMapContact: length of the ray in world units. Leaks are found only if the occluder is within this distance from the pixel.",
-	2.0f, 200.0f
-);
-idCVar r_shadowMapContactBlur(
-	"r_shadowMapContactBlur", "1.5", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"r_shadowMapContact: radius (world units) of the soft cone of the contact march at the receiver (the cone grows along the ray, see r_shadowMapContactCone). Softens halo edges. 0 = hard ray.",
-	0.0f, 16.0f
-);
-idCVar r_shadowMapContactBlurDark(
-	"r_shadowMapContactBlurDark", "2", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"r_shadowMapContact: leans the soft occlusion dark: transmittance is raised to the power 1 + 0.5 * this. 2 = squared, 0 = no change.",
-	0.0f, 8.0f
-);
-idCVar r_shadowMapContactCone(
-	"r_shadowMapContactCone", "0.15", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"r_shadowMapContact: how fast the soft cone of the march widens with the distance along the ray (0 = constant width r_shadowMapContactBlur). Far occluders give softer contact shadows. One march, no extra cost.",
-	0.0f, 1.0f
-);
-idCVar r_shadowMapContactLightRadius(
-	"r_shadowMapContactLightRadius", "24", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"r_shadowMapContact: visible surfaces within this distance (world units, fading out up to twice that) of the light origin never block: they belong to the light (candle, lamp, its holder), which allows r_shadowMapContactWorldOnly 0 (small props cast contact shadows) without halos around candles. 0 = off.",
-	0.0f, 200.0f
-);
-idCVar r_shadowMapContactThickness(
-	"r_shadowMapContactThickness", "1.5", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"r_shadowMapContact: assumed thickness (world units, grows with distance from camera) of any visible surface. A ray passing behind it by more than this is not blocked. Lower removes halos around small objects, higher seals thicker leaks.",
-	0.2f, 16.0f
-);
-idCVar r_shadowMapContactCreaseMode(
-	"r_shadowMapContactCreaseMode", "1", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER,
-	"r_shadowMapContact: where to march. 0 - everywhere, 1 - only in creases, measured from the depth buffer.",
-	0, 1, idCmdSystem::ArgCompletion_Integer<0, 1>
-);
-idCVar r_shadowMapContactCreaseRadius(
-	"r_shadowMapContactCreaseRadius", "4", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"r_shadowMapContactCreaseMode 1: radius in world units of the ring around the pixel which is searched for surfaces in front of it.",
-	0.5f, 32.0f
-);
-idCVar r_shadowMapContactSteps(
-	"r_shadowMapContactSteps", "10", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER,
-	"r_shadowMapContact: number of depth buffer samples along the ray (cost per lit pixel).",
-	2, 32
-);
-idCVarBool r_shadowMapContactSkipNoSelfShadow(
-	"r_shadowMapContactSkipNoSelfShadow", "1", CVAR_ARCHIVE | CVAR_RENDERER,
-	"r_shadowMapContact: do not apply the contact march to surfaces with noSelfShadow (they cannot be told apart as blockers, but are not darkened themselves)."
-);
-idCVar r_shadowMapContactWorldOnly(
-	"r_shadowMapContactWorldOnly", "1", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER,
-	"r_shadowMapContact: restrict contact shadows (both blockers and receivers) to world/brush geometry so small props do not cast noisy halos.\n"
-	"0 - all geometry, 1 - worldspawn and inline func_static brushes/patches, 2 - worldspawn only.",
-	0, 2, idCmdSystem::ArgCompletion_Integer<0, 2>
-);
-
 bool R_EarlyDepthAvailable( const viewDef_t *viewDef ) {
 	return !viewDef->IsLightGem() && !r_skipDepthCapture.GetBool()
 		&& ( !viewDef->isSubview || viewDef->isXray || viewDef->isMirrorInverted ) && !viewDef->IsGuiRenderView()
 		&& viewDef->renderWorld && !viewDef->renderWorld->mapName.IsEmpty();	// compass
 }
 
-bool R_ContactUsesWorldDepth( const viewDef_t *viewDef ) {
-	// the extra depth copy is paid only if contact shadows can actually run: they exist only with cull-front shadow maps
-	return r_shadowMapCullFront.GetBool() && r_shadowMapContact.GetFloat() > 0.0f
-		&& r_shadowMapContactWorldOnly.GetInteger() > 0 && R_EarlyDepthAvailable( viewDef );
-}
 idCVar r_shadowMapDebug(
 	"r_shadowMapDebug", "0", CVAR_RENDERER | CVAR_INTEGER,
 	"Debug views of shadow map lighting (colors of lights are added, so use a single light):\n"
@@ -138,6 +72,7 @@ struct ShadowMapStage::Uniforms : GLSLUniformGroup {
 	DEFINE_UNIFORM( float, alphaTest )
 	DEFINE_UNIFORM( sampler, opaqueTexture )
 	DEFINE_UNIFORM( mat4, textureMatrix )
+	DEFINE_UNIFORM( float, depthScale )
 };
 
 ShadowMapStage::ShadowMapStage() {}
@@ -152,7 +87,7 @@ void ShadowMapStage::Start( const viewDef_t *viewDef ) {
 	GL_CheckErrors();
 	frameBuffers->EnterShadowMap();
 
-	GL_Cull( r_shadowMapCullFront ? CT_BACK_SIDED : CT_TWO_SIDED );
+	GL_Cull( r_shadowMapCullFront.GetInteger() == 1 ? CT_BACK_SIDED : CT_TWO_SIDED );
 	qglPolygonOffset( 0, 0 );
 	qglEnable( GL_POLYGON_OFFSET_FILL );
 	for ( int i = 0; i < 5; i++ ) {
@@ -201,7 +136,14 @@ bool ShadowMapStage::ShouldDrawLight( const viewLight_t *vLight, const DrawMask 
 
 void ShadowMapStage::DrawLight( const viewLight_t *vLight, const DrawMask &mask ) {
 	// thin alpha cards: front and back are the same depth, so cull-front would make them shadow themselves completely
-	GL_Cull( mask.alpha ? CT_TWO_SIDED : ( r_shadowMapCullFront ? CT_BACK_SIDED : CT_TWO_SIDED ) );
+	const int cullFrontMode = r_shadowMapCullFront.GetInteger();
+	GL_Cull( mask.alpha ? CT_TWO_SIDED : ( cullFrontMode == 1 ? CT_BACK_SIDED : CT_TWO_SIDED ) );
+	// modes 2, 3: decided per surface in DrawLightInteractions
+	cullFrontModelsOnly = !mask.alpha && cullFrontMode >= 2;
+	cullFrontKeepInline = cullFrontMode == 2;
+	extern idCVar r_shadowMapCullFrontPull;
+	cullFrontModelScale = idMath::ClampFloat( 0.5f, 1.0f, 1.0f - 5.0f * r_shadowMapCullFrontPull.GetFloat() / float( idMath::Imax( vLight->shadowMapPage.width, 1 ) ) );
+	currentDepthScale = 1.0f;
 
 	currentLightOrigin = idVec4( vLight->globalLightOrigin.x, vLight->globalLightOrigin.y, vLight->globalLightOrigin.z, 0.0f );
 	currentMaxLightDistance = vLight->maxLightDistance;
@@ -288,6 +230,13 @@ void ShadowMapStage::DrawLightInteractions( const drawSurf_t *surfs ) {
 		if ( !ShouldDrawSurf( surf ) ) {
 			continue;
 		}
+		if ( cullFrontModelsOnly ) {
+			// worldspawn (and in mode 2 also inline brush/patch entities, which may be open patches) keeps both faces
+			const int worldMask = cullFrontKeepInline ? ( DSF_WORLD_GEOMETRY | DSF_INLINE_MAP_MODEL ) : DSF_WORLD_GEOMETRY;
+			const bool isWorld = ( surf->dsFlags & worldMask ) != 0;
+			GL_Cull( isWorld ? CT_TWO_SIDED : CT_BACK_SIDED );
+			currentDepthScale = isWorld ? 1.0f : cullFrontModelScale;
+		}
 		DrawSurf( surf );
 	}
 }
@@ -360,6 +309,7 @@ void ShadowMapStage::IssueDrawCommand( const drawSurf_t *surf, const shaderStage
 	}
 
 	uniforms->modelMatrix.Set( surf->space->modelMatrix );
+	uniforms->depthScale.Set( currentDepthScale );
 
 	if( stage ) {
 		// set the alpha modulate

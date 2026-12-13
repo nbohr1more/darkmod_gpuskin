@@ -1102,7 +1102,6 @@ extern idCVar r_skipParallax;
 extern idCVar r_skipOverlays;			// skip overlay surfaces
 extern idCVar r_skipROQ;
 bool R_EarlyDepthAvailable( const viewDef_t *viewDef );	// is the early depth pass copied to _currentDepth for this view?
-bool R_ContactUsesWorldDepth( const viewDef_t *viewDef );	// contact shadows of this view read _worldDepth (world-only blockers), which DepthStage must produce
 extern idCVar r_skipDepthCapture;		// skip capture of early depth pass. revelator + SteveL #3877
 extern idCVar r_useSoftParticles;		// SteveL #3878
 extern idCVar r_lockView;
