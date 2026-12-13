@@ -100,7 +100,7 @@ idCVar r_shadowMapContactWorldOnly(
 
 bool R_EarlyDepthAvailable( const viewDef_t *viewDef ) {
 	return !viewDef->IsLightGem() && !r_skipDepthCapture.GetBool()
-		&& ( !viewDef->isSubview || viewDef->isXray || viewDef->isMirrorInverted )
+		&& ( !viewDef->isSubview || viewDef->isXray || viewDef->isMirrorInverted ) && !viewDef->IsGuiRenderView()
 		&& viewDef->renderWorld && !viewDef->renderWorld->mapName.IsEmpty();	// compass
 }
 

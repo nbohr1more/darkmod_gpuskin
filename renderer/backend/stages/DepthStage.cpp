@@ -132,7 +132,9 @@ void DepthStage::DrawDepth( const viewDef_t *viewDef, drawSurf_t **drawSurfs, in
 			}
 			DrawSurf( drawSurf );
 		}
-		frameBuffers->UpdateCurrentDepthCopy();
+		if ( captureDepth ) {
+			frameBuffers->UpdateCurrentDepthCopy();
+		}
 	} else {
 		for ( int i = 0; i < numDrawSurfs; ++i ) {
 			const drawSurf_t *drawSurf = drawSurfs[i];
@@ -143,9 +145,8 @@ void DepthStage::DrawDepth( const viewDef_t *viewDef, drawSurf_t **drawSurfs, in
 			DrawSurf( drawSurf );
 		}
 
-	// Make the early depth pass available to shaders. #3877
-	if ( !viewDef->IsLightGem() && !r_skipDepthCapture.GetBool() ) {
-		if ( ( !viewDef->isSubview || viewDef->isXray || viewDef->isMirrorInverted ) && !viewDef->IsGuiRenderView() ) // compass
+		// Make the early depth pass available to shaders. #3877
+		if ( captureDepth ) {
 			frameBuffers->UpdateCurrentDepthCopy();
 		}
 	}
