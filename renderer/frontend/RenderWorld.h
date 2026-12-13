@@ -237,8 +237,16 @@ typedef enum {							// #define RENDERTOOLS_SKIP_ID			-1 // DARKMOD_LG_VIEWID
 	VID_PLAYER_VIEW =		1			// is 1 for single player mode, multiplayer uses 2+. 0 is for subviews: cameras, reflections etc.*/
 } viewID_t;								// The lightgem viewid defines the viewid that is to be used for the lightgem surfacetestmodel
 										// static const int	DARKMOD_LG_VIEWID =	-1;
+// Identifies the purpose of a render view independently of its viewID.
+// viewID controls entity suppression; viewType identifies special render contexts.
+typedef enum {
+	RVT_WORLD = 0,
+	RVT_GUI
+} renderViewType_t;
 
 typedef struct renderView_s {
+	// The kind of scene presentation requested by the caller.
+	renderViewType_t		viewType;
 	// player views will set this to a non-zero integer for model suppress / allow
 	// subviews (mirrors, cameras, etc) will always clear it to zero
 	viewID_t				viewID;
@@ -334,6 +342,9 @@ public:
 
 	// returns true if this area model needs portal sky to draw
 	virtual bool			CheckAreaForPortalSky( int areaNum ) = 0;
+	// returns true if any area visible in the current renderer view needs portal sky;
+	// includeGlobalOrLocal preserves the game-side global/local portal-sky fallback.
+	virtual bool			ViewNeedsPortalSky( bool includeGlobalOrLocal ) = 0;
 
 	//-------------- Decals and Overlays  -----------------
 

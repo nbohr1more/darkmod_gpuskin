@@ -73,6 +73,10 @@ void idUserInterfaceManagerLocal::SetSize( float width, float height ) {
 	dc.SetSize( width, height );
 }
 
+void idUserInterfaceManagerLocal::ReloadFonts() {
+	dc.ReloadFonts();
+}
+
 void idUserInterfaceManagerLocal::BeginLevelLoad() {
 	int c = guis.Num();
 	for ( int i = 0; i < c; i++ ) {
@@ -909,7 +913,7 @@ void idUserInterfaceLocal::UpdateSubtitles() {
 
 		// update text
 		if ( idStr::Cmp( GetStateString( textVar ), sub->text.c_str() ) )
-			SetStateString( textVar, sub->text.c_str() );
+			SetStateString( textVar, common->Translate( sub->text.c_str() ) );
 
 		SetStateInt( verbosityVar, int( m.verbosity ) );
 

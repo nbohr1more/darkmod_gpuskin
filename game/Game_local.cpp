@@ -3557,24 +3557,27 @@ void idGameLocal::CalcFov( float base_fov, float &fov_x, float &fov_y ) const {
 	if (base_fov <= 1e-3f || base_fov >= 180.0f - 1e-3f)
 		Error( "idGameLocal::CalcFov: bad base value %f", base_fov );
 
-	//g_fov specifies horizontal FOV for a virtual 4:3 screen. When automatic
-	//aspect correction is enabled, adjust that virtual value so the resulting
-	//horizontal FOV on the actual viewport remains equal to base_fov.
-	float correctedBaseFov = base_fov;
 	float aspect = float(viewX) / float(viewY);
-	if ( g_autoAspectRatioCorrection.GetBool() ) {
-		const float halfFov = DEG2RAD( base_fov ) * 0.5f;
-		const float correctionDenominator = 0.75f * aspect;
-		correctedBaseFov = RAD2DEG( 2.0f * idMath::ATan(
-			idMath::Tan( halfFov ) / correctionDenominator ) );
-	}
-	float cvarFov = DEG2RAD( correctedBaseFov );
-	float fovY = idMath::ATan(idMath::Tan(cvarFov * 0.5f) * 0.75f) * 2.0f;
-	//float fovY = DEG2RAD(base_fov);
+	float cvarFov = DEG2RAD(base_fov);
 
-	float ratioY = idMath::Tan(fovY * 0.5f);
-	float ratioX = ratioY * aspect;
-	float fovX = idMath::ATan(ratioX) * 2.0f;
+	float fovX, fovY;
+	if ( g_fovHorizontal.GetBool() ) {
+		//#5520: horizontal FOV
+		fovX = cvarFov;
+
+		float ratioX = idMath::Tan(fovX * 0.5f);
+		float ratioY = ratioX / aspect;
+		fovY = idMath::ATan(ratioY) * 2.0f;
+	}
+	else {
+		//stgatilov: simulating the formula of TDM 2.07 and earlier
+		//g_fov specifies horizontal FOV on a virtual 4:3 screen inscribed into the real screen
+		fovY = idMath::ATan(idMath::Tan(cvarFov * 0.5f) * 0.75) * 2.0f;
+
+		float ratioY = idMath::Tan(fovY * 0.5f);
+		float ratioX = ratioY * aspect;
+		fovX = idMath::ATan(ratioX) * 2.0f;
+	}
 
 	fov_x = RAD2DEG(fovX);
 	fov_y = RAD2DEG(fovY);
@@ -4982,6 +4985,9 @@ void idGameLocal::HandleMainMenuCommands( const char *menuCommand, idUserInterfa
 		gui->SetStateString( "tdm_lang", common->GetI18N()->GetCurrentLanguage().c_str() );
 		if (common->GetI18N()->SetLanguage( newLang.c_str() ))
 		{
+			// Reload the cached GUI fonts from the newly selected language font set.
+			uiManager->ReloadFonts();
+
 			// Tels: #3193: Cycle through all active entities and call "onLanguageChanged" on them
 			// some scriptobjects (like for readables) may implement this function to react on language switching
 			for (idEntity* ent = gameLocal.spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next())
@@ -7597,8 +7603,51 @@ int idGameLocal::DoResponseAction(const CStimPtr& stim, const idClip_EntityList 
 				continue;
 			}
 
+			// Water stims represent a moving stream/splash, not a cloud.
+			// Only allow a response when the current stim position has a
+			// direct path to the receiver. In particular, this prevents a
+			// falling water stim from dousing lights through floors or walls.
+			if ( stim->m_StimTypeId == ST_WATER )
+			{
+				trace_t waterTrace;
+				clip.TracePoint( waterTrace, stimOrigin, entitySpot, MASK_SOLID, originator );
+
+				// A mounted torch can have a collision model of its own.
+				// If that func_static is positioned close to the associated
+				// flame light, treat it as part of the target assembly rather
+				// than as an intervening wall. Do not ignore unrelated statics.
+				if ( waterTrace.fraction < 1.0f &&
+					waterTrace.c.entityNum != ent->entityNumber &&
+					ent->IsType( idLight::Type ) &&
+					waterTrace.c.entityNum >= 0 &&
+					waterTrace.c.entityNum < MAX_GENTITIES )
+				{
+					idEntity* hitEntity = gameLocal.entities[waterTrace.c.entityNum];
+					idLight* targetLight = static_cast<idLight*>(ent);
+
+					const float targetAssemblyRadius = 32.0f;
+					if ( hitEntity && hitEntity->IsType( idStaticEntity::Type ) &&
+						(hitEntity->GetPhysics()->GetOrigin() - targetLight->GetLightOrigin()).LengthSqr() <=
+						targetAssemblyRadius * targetAssemblyRadius )
+					{
+						// Continue just beyond the collision surface, ignoring only
+						// this nearby target assembly entity.
+						idVec3 traceDir = entitySpot - stimOrigin;
+						traceDir.Normalize();
+						idVec3 traceStart = waterTrace.endpos + traceDir * 0.5f;
+						clip.TracePoint( waterTrace, traceStart, entitySpot, MASK_SOLID, hitEntity );
+					}
+				}
+
+				if ( waterTrace.fraction < 1.0f &&
+					waterTrace.c.entityNum != ent->entityNumber )
+				{
+					continue; // solid geometry blocks the water
+				}
+			}
+
 			// grayman #1104 - for a gas stim, see if there's a clear path
-			// between the stim origin and the entity being stimmed
+			// between the stim origin and the entity being stimmed.
 
 			if ( stim->m_StimTypeId == ST_GAS )
 			{
