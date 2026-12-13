@@ -73,6 +73,10 @@ void idUserInterfaceManagerLocal::SetSize( float width, float height ) {
 	dc.SetSize( width, height );
 }
 
+void idUserInterfaceManagerLocal::ReloadFonts() {
+	dc.ReloadFonts();
+}
+
 void idUserInterfaceManagerLocal::BeginLevelLoad() {
 	int c = guis.Num();
 	for ( int i = 0; i < c; i++ ) {
@@ -446,7 +450,12 @@ void idUserInterfaceLocal::Redraw( int _time ) {
 
 		time = _time;
 		uiManagerLocal.dc.PushClipRect( uiManagerLocal.screenRect );
+		// COverlaySys supplies this state only for readable overlays.
+		// The multiplier is scoped to this GUI redraw and reset immediately
+		// afterwards so it cannot leak into other overlays.
+		uiManagerLocal.dc.SetColorMultiplier(GetStateFloat("ReadableBrightness", "1.0"));
 		desktop->Redraw( 0, 0 );
+		uiManagerLocal.dc.SetColorMultiplier(1.0f);
 		uiManagerLocal.dc.PopClipRect();
 	}
 }
@@ -904,7 +913,7 @@ void idUserInterfaceLocal::UpdateSubtitles() {
 
 		// update text
 		if ( idStr::Cmp( GetStateString( textVar ), sub->text.c_str() ) )
-			SetStateString( textVar, sub->text.c_str() );
+			SetStateString( textVar, common->Translate( sub->text.c_str() ) );
 
 		SetStateInt( verbosityVar, int( m.verbosity ) );
 

@@ -28,6 +28,52 @@ typedef struct {
 	char	mapname[256];
 } demoHeader_t;
 
+// Keep this payload compatible with the renderView portion of DC_RENDERVIEW.
+static void WriteDemoViewData( idDemoFile *demo, const renderView_t &view ) {
+	demo->WriteInt( view.viewID );
+	demo->WriteInt( view.x );
+	demo->WriteInt( view.y );
+	demo->WriteInt( view.width );
+	demo->WriteInt( view.height );
+	demo->WriteFloat( view.fov_x );
+	demo->WriteFloat( view.fov_y );
+	demo->WriteVec3( view.vieworg );
+	demo->WriteMat3( view.viewaxis );
+	demo->WriteBool( view.cramZNear );
+	demo->WriteBool( view.forceUpdate );
+	demo->WriteUnsignedChar( 0 );
+	demo->WriteUnsignedChar( 0 );
+	demo->WriteInt( view.time );
+	for ( int i = 0; i < MAX_GLOBAL_SHADER_PARMS; i++ )
+		demo->WriteFloat( view.shaderParms[i] );
+	demo->WriteInt( 0 ); // globalMaterial is not serialized by render demos
+}
+
+static void ReadDemoViewData( idDemoFile *demo, renderView_t &view ) {
+	int viewID;
+	demo->ReadInt( viewID );
+	view.viewID = static_cast<viewID_t>( viewID );
+	demo->ReadInt( view.x );
+	demo->ReadInt( view.y );
+	demo->ReadInt( view.width );
+	demo->ReadInt( view.height );
+	demo->ReadFloat( view.fov_x );
+	demo->ReadFloat( view.fov_y );
+	demo->ReadVec3( view.vieworg );
+	demo->ReadMat3( view.viewaxis );
+	demo->ReadBool( view.cramZNear );
+	demo->ReadBool( view.forceUpdate );
+	char padding;
+	demo->ReadChar( padding );
+	demo->ReadChar( padding );
+	demo->ReadInt( view.time );
+	for ( int i = 0; i < MAX_GLOBAL_SHADER_PARMS; i++ )
+		demo->ReadFloat( view.shaderParms[i] );
+	int globalMaterial;
+	demo->ReadInt( globalMaterial );
+	view.globalMaterial = NULL;
+}
+
 
 /*
 ==============
@@ -36,6 +82,8 @@ StartWritingDemo
 */
 void		idRenderWorldLocal::StartWritingDemo( idDemoFile *demo ) {
 	int		i;
+
+	pendingPortalSkyDemoViewValid = false;
 
 	// FIXME: we should track the idDemoFile locally, instead of snooping into session for it
 
@@ -110,6 +158,14 @@ bool		idRenderWorldLocal::ProcessDemoCommand( idDemoFile *readDemo, renderView_t
 		break;
 
 	case DC_RENDERVIEW:
+		// Version 3 placed the portal-sky camera after this view, so it could
+		// not be consumed by the frame it belonged to. Keep old streams from
+		// reusing that stale camera; version 4 carries an explicit per-frame flag.
+		if ( session->renderdemoVersion < 4 ) {
+			demoHasPortalSkyView = false;
+		}
+		// Render demos record the main world view, not GUI render-window views.
+		renderView->viewType = RVT_WORLD;
 		readDemo->ReadInt( (int&)renderView->viewID );
 		readDemo->ReadInt( renderView->x );
 		readDemo->ReadInt( renderView->y );
@@ -246,6 +302,25 @@ bool		idRenderWorldLocal::ProcessDemoCommand( idDemoFile *readDemo, renderView_t
 		}
 		break;
 
+	case DC_PORTALSKYVIEW:
+		if ( session->renderdemoVersion >= 4 ) {
+			// This record is emitted once per frame, before DC_RENDERVIEW.
+			readDemo->ReadBool( demoHasPortalSkyView );
+			if ( demoHasPortalSkyView ) {
+				ReadDemoViewData( readDemo, demoPortalSkyView );
+				readDemo->ReadBool( demoPortalSkyOutputColorIsBackground );
+			}
+		} else {
+			// Compatibility with the short-lived version-3 experimental format.
+			ReadDemoViewData( readDemo, demoPortalSkyView );
+			readDemo->ReadBool( demoPortalSkyOutputColorIsBackground );
+			demoHasPortalSkyView = true;
+		}
+		if ( r_showDemo.GetBool() && demoHasPortalSkyView ) {
+			common->Printf( "DC_PORTALSKYVIEW: %i\n", demoPortalSkyView.time );
+		}
+		break;
+
 	case DC_END_FRAME:
 		return true;
 
@@ -334,6 +409,20 @@ void	idRenderWorldLocal::WriteVisibleDefs( const viewDef_t *viewDef ) {
 WriteRenderView
 ================
 */
+void idRenderWorldLocal::SetPendingPortalSkyDemoView( const renderView_t &view, bool outputColorIsBackground ) {
+	pendingPortalSkyDemoView = view;
+	pendingPortalSkyOutputColorIsBackground = outputColorIsBackground;
+	pendingPortalSkyDemoViewValid = true;
+}
+
+bool idRenderWorldLocal::GetDemoPortalSkyView( renderView_t &view, bool &outputColorIsBackground ) const {
+	if ( !demoHasPortalSkyView )
+		return false;
+	view = demoPortalSkyView;
+	outputColorIsBackground = demoPortalSkyOutputColorIsBackground;
+	return true;
+}
+
 void	idRenderWorldLocal::WriteRenderView( const renderView_t &renderView ) {
 	int i;
 
@@ -343,7 +432,23 @@ void	idRenderWorldLocal::WriteRenderView( const renderView_t &renderView ) {
 		return;
 	}
 	
-	// write the actual view command
+	// Archive portal-sky state before the main view command. The demo reader
+	// stops at DC_RENDERVIEW to render that frame, so any data written after it
+	// would arrive one frame late. Write an explicit false record on frames
+	// without portal sky to prevent stale camera reuse.
+	session->writeDemo->WriteInt( DS_RENDER );
+	session->writeDemo->WriteInt( DC_PORTALSKYVIEW );
+	session->writeDemo->WriteBool( pendingPortalSkyDemoViewValid );
+	if ( pendingPortalSkyDemoViewValid ) {
+		WriteDemoViewData( session->writeDemo, pendingPortalSkyDemoView );
+		session->writeDemo->WriteBool( pendingPortalSkyOutputColorIsBackground );
+		if ( r_showDemo.GetBool() ) {
+			common->Printf( "write DC_PORTALSKYVIEW: %i\n", pendingPortalSkyDemoView.time );
+		}
+	}
+	pendingPortalSkyDemoViewValid = false;
+
+	// Write the actual main-view command after its optional portal-sky camera.
 	session->writeDemo->WriteInt( DS_RENDER );
 	session->writeDemo->WriteInt( DC_RENDERVIEW );
 	session->writeDemo->WriteInt( renderView.viewID );
@@ -363,8 +468,8 @@ void	idRenderWorldLocal::WriteRenderView( const renderView_t &renderView ) {
 	session->writeDemo->WriteInt( renderView.time );
 	for ( i = 0; i < MAX_GLOBAL_SHADER_PARMS; i++ )
 		session->writeDemo->WriteFloat( renderView.shaderParms[i] );
-    session->writeDemo->WriteInt(0); //renderView->globalMaterial
-	
+	session->writeDemo->WriteInt( 0 ); // renderView->globalMaterial
+
 	if ( r_showDemo.GetBool() ) {
 		common->Printf( "write DC_RENDERVIEW: %i\n", renderView.time );
 	}
@@ -476,13 +581,20 @@ ReadRenderLight
 ================
 */
 void	idRenderWorldLocal::ReadRenderLight( ) {
-	renderLight_t	light;
+	renderLight_t	light = {};
     int				index, i;
     int				prelightModel, shader, referenceSound;
 
 	session->readDemo->ReadInt( index );
 	if ( index < 0 ) {
 		common->Error( "ReadRenderLight: index < 0 " );
+	}
+
+	// Render handles are allocated by the recording process.  A fresh
+	// playback world may have fewer slots, so reproduce the handle space
+	// before applying an update at the recorded index.
+	while ( lightDefs.Num() <= index ) {
+		lightDefs.Append( NULL );
 	}
 
 	session->readDemo->ReadMat3( light.axis );
@@ -637,13 +749,22 @@ ReadRenderEntity
 ================
 */
 void	idRenderWorldLocal::ReadRenderEntity() {
-	renderEntity_t		ent;
+	renderEntity_t		ent = {};
     int					index, i, tmp, hModel, customShader, referenceShader;
     int					customSkin, referenceSound, gui[MAX_RENDERENTITY_GUI];
 
 	session->readDemo->ReadInt( index );
 	if ( index < 0 ) {
 		common->Error( "ReadRenderEntity: index < 0" );
+	}
+
+	// Entity handles are process-local and can be much larger in the
+	// recording process than in a newly initialized playback world.
+	// Preserve the recorded handle by growing all parallel entity arrays.
+	while ( entityDefs.Num() <= index ) {
+		entityDefs.Append( NULL );
+		entityDefsInView.AddGrow( 0 );
+		entityDefsBoundingSphere.AddGrow( idSphere( vec3_zero ) );
 	}
 
 	session->readDemo->ReadInt( hModel );

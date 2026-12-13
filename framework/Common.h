@@ -45,8 +45,11 @@ typedef enum {
 	EDITOR_RUNPARTICLE			= BIT(13),
 } toolFlag_t;
 
-#define STRTABLE_ID				"#str_"
-#define STRTABLE_ID_LENGTH		5
+#define STRTABLE_STR			"#str_"
+#define STRTABLE_STR_LENGTH		5
+#define STRTABLE_ID_START		"#id_"
+#define STRTABLE_ID_END			"_di#"
+#define STRTABLE_ID_LEN			4
 
 extern idCVar		com_version;
 extern idCVar		com_skipRenderer;

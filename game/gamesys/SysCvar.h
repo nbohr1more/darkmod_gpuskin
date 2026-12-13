@@ -21,6 +21,8 @@ Project: The Dark Mod (http://www.thedarkmod.com/)
 **/
 extern idCVar cv_player_spawnclass;
 extern idCVar cv_player_wait_until_ready;
+extern idCVar cv_tdm_gui_readable_brightness;
+extern idCVar cv_tdm_download_list_show_translations;
 
 extern idCVar cv_default_mission_info_file;
 
@@ -676,6 +678,7 @@ extern idCVar	g_gun_z;
 extern idCVar	g_viewNodalX;
 extern idCVar	g_viewNodalZ;
 extern idCVar	g_fov;
+extern idCVar   g_fovHorizontal;
 extern idCVar	g_testDeath;
 extern idCVar	g_skipViewEffects;
 extern idCVar   g_mpWeaponAngleScale;

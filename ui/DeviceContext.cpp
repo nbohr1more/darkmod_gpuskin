@@ -97,6 +97,69 @@ void idDeviceContext::SetupFonts() {
 	}
 }
 
+/*
+===================
+idDeviceContext::UnregisterFont
+
+Clear one cached font record without changing the font indices stored by GUI
+windows. Glyph materials are decl-manager-owned and may be shared, so this
+only unregisters the UI cache entry; it must not delete those materials.
+===================
+*/
+void idDeviceContext::UnregisterFont( int fontIndex ) {
+	if ( fontIndex < 0 || fontIndex >= fonts.Num() )
+		return;
+
+	useFont = NULL;
+	memset( &fonts[fontIndex], 0, sizeof( fonts[fontIndex] ) );
+}
+
+/*
+===================
+idDeviceContext::ReloadFonts
+
+Re-register the existing logical font names using the current language's
+font directory. Keep the array indices stable: GUI windows cache the integer
+returned by FindFont(), so clearing/rebuilding the list would make those
+indices refer to unrelated fonts.
+===================
+*/
+void idDeviceContext::ReloadFonts() {
+	useFont = NULL;
+	if ( fonts.Num() == 0 ) {
+		SetupFonts();
+		if ( fonts.Num() > 0 )
+			activeFont = &fonts[0];
+		return;
+	}
+
+	for ( int i = 0; i < fonts.Num(); i++ ) {
+		// font.name stores the original, language-independent GUI font name.
+		const fontInfoEx_t previousFont = fonts[i];
+		const idStr logicalName = previousFont.name;
+		UnregisterFont( i );
+
+		idStr fontName = logicalName;
+		fontName.Replace( "fonts", common->GetI18N()->GetCurrentFontPath().c_str() );
+
+		fontParameters_t fontParams;
+		idStr fileName = ParseFontParameters( fontName, fontParams );
+		fontInfoEx_t fontInfo = {};
+		if ( renderSystem->RegisterFont( fileName, fontParams, fontInfo ) ) {
+			idStr::Copynz( fontInfo.name, logicalName.c_str(), sizeof( fontInfo.name ) );
+			fonts[i] = fontInfo;
+		} else {
+			// Keep the old font available if the selected language has no equivalent.
+			fonts[i] = previousFont;
+			common->Warning( "Could not reload font %s for language %s; keeping previous font.\n",
+				logicalName.c_str(), common->GetI18N()->GetCurrentLanguage().c_str() );
+		}
+	}
+
+	// The list did not move, so activeFont remains a valid pointer. Its data
+	// may have changed, and useFont must be selected again on the next draw.
+}
+
 void idDeviceContext::SetFont( int num ) {
 	if ( num >= 0 && num < fonts.Num() ) {
 		activeFont = &fonts[num];
@@ -154,6 +217,20 @@ void idDeviceContext::Clear() {
 	useFont = NULL;
 	activeFont = NULL;
 	mbcs = false;
+	colorMultiplier = 1.0f;
+}
+
+// Apply a GUI-wide brightness multiplier while preserving transparency.
+void idDeviceContext::SetColorMultiplier(float multiplier) {
+	colorMultiplier = idMath::ClampFloat(0.0f, 2.0f, multiplier);
+}
+
+void idDeviceContext::SetColor(const idVec4 &color) {
+	idVec4 adjustedColor = color;
+	adjustedColor[0] *= colorMultiplier;
+	adjustedColor[1] *= colorMultiplier;
+	adjustedColor[2] *= colorMultiplier;
+	renderSystem->SetColor(adjustedColor);
 }
 
 idDeviceContext::idDeviceContext() {
@@ -381,7 +458,7 @@ void idDeviceContext::DrawStretchPic(float x, float y, float w, float h, float s
 
 void idDeviceContext::DrawMaterial(float x, float y, float w, float h, const idMaterial *mat, const idVec4 &color, float scalex, float scaley) {
 
-	renderSystem->SetColor(color);
+	SetColor(color);
 
 	float	s0, s1, t0, t1;
 // 
@@ -428,7 +505,7 @@ void idDeviceContext::DrawMaterial(float x, float y, float w, float h, const idM
 
 void idDeviceContext::DrawMaterialRotated(float x, float y, float w, float h, const idMaterial *mat, const idVec4 &color, float scalex, float scaley, float angle) {
 	
-	renderSystem->SetColor(color);
+	SetColor(color);
 
 	float	s0, s1, t0, t1;
 	// 
@@ -604,7 +681,7 @@ void idDeviceContext::DrawFilledRect( float x, float y, float w, float h, const 
 		return;
 	}
 
-	renderSystem->SetColor(color);
+	SetColor(color);
 	
 	if (ClippedCoords(&x, &y, &w, &h, NULL, NULL, NULL, NULL)) {
 		return;
@@ -622,7 +699,7 @@ void idDeviceContext::DrawRect( float x, float y, float w, float h, float size, 
 		return;
 	}
 
-	renderSystem->SetColor(color);
+	SetColor(color);
 	
 	if (ClippedCoords(&x, &y, &w, &h, NULL, NULL, NULL, NULL)) {
 		return;
@@ -642,7 +719,7 @@ void idDeviceContext::DrawMaterialRect( float x, float y, float w, float h, floa
 		return;
 	}
 
-	renderSystem->SetColor(color);
+	SetColor(color);
 	DrawMaterial( x, y, size, h, mat, color );
 	DrawMaterial( x + w - size, y, size, h, mat, color );
 	DrawMaterial( x, y, w, size, mat, color );
@@ -738,7 +815,7 @@ int idDeviceContext::DrawText(float x, float y, float scale, idVec4 color, const
 	count = 0;
 	if ( text && color.w != 0.0f ) {
 		const unsigned char	*s = (const unsigned char*)text;
-		renderSystem->SetColor(color);
+		SetColor(color);
 		memcpy(&newColor[0], &color[0], sizeof(idVec4));
         len = static_cast<int>(strlen(text));
 		if (limit > 0 && len > limit) {
@@ -770,11 +847,11 @@ int idDeviceContext::DrawText(float x, float y, float scale, idVec4 color, const
 					if ( cursor == count ) {
 						partialSkip *= 2.0f;
 					} else {
-						renderSystem->SetColor(newColor);
+						SetColor(newColor);
 					}
 					DrawEditCursor(x - partialSkip, y, scale);
 				}
-				renderSystem->SetColor(newColor);
+				SetColor(newColor);
 				s += 2;
 				count += 2;
 				continue;
@@ -1206,7 +1283,7 @@ int idDeviceContext::DrawText( const char *text, float textScale, int textAlign,
 
 	if (!calcOnly && !(text && *text)) {
 		if (cursor == 0) {
-			renderSystem->SetColor(color);
+			SetColor(color);
 			DrawEditCursor(rectDraw.x, lineSkip + rectDraw.y, textScale);
 		}
 		return idMath::FtoiRound( rectDraw.w / charSkip );

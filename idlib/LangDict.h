@@ -24,33 +24,24 @@ Project: The Dark Mod (http://www.thedarkmod.com/)
 ===============================================================================
 */
 
-class idLangKeyValue {
-public:
-	idStr					key;
-	idStr					value;
-};
-
 class idLangDict {
 public:
-							idLangDict( void );
-							~idLangDict( void );
-
 	void					Clear( void );
 	bool					LoadLegacy( const char *fileName, const idStr &remap );
 	void					Merge( const idLangDict &dict, bool override );
 
-	const char *			GetString( const char *str, const bool dowarn = true ) const;
+	// note: may return pointer to internal buffer
+	const char *			GetString( const char *str ) const;
 	bool					Contains( const char *str ) const;
 
-	bool					IsEmpty() const { return args.Num() == 0; }
+	bool					IsEmpty() const { return mapStr.Num() == 0; }
 							// adds the value and key as passed without checks
 	void					AddKeyVal( const char *key, const char *val );
 
-private:
-	idList<idLangKeyValue>	args;
-	idHashIndex				hash;
+	static bool				isStrPlaceholder( const char *key );
 
-	int						GetHashKey( const char *str ) const;
+private:
+	idHashMap<idStr, idStr> mapStr;
 };
 
 #endif /* !__LANGDICT_H__ */

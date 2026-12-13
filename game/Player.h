@@ -467,6 +467,7 @@ public:
 
 
 	idEntityPtr<idWeapon>	weapon;
+	idEntityPtr<idWeapon>	visible_hands;
 	idUserInterface *		hud;				// MP: is NULL if not local player
 
 	
@@ -1554,7 +1555,7 @@ private:
 
 	void					Event_setSavePermissions(int sp);
 
-	void					Event_SetPeekView(int state, idVec3 peekViewOrigin); // grayman #4882
+	void					Event_SetPeekView(int state, const idVec3 &peekViewOrigin); // grayman #4882
 
 	void					Event_IsLeaning(); // grayman #4882
 	void					Event_IsPeekLeaning(); // Obsttorte

@@ -56,6 +56,9 @@ idCVar	idSessionLocal::com_guid( "com_guid", "", CVAR_SYSTEM | CVAR_ARCHIVE | CV
 // SteveL #4161: Support > 1 quicksave
 idCVar	idSessionLocal::com_numQuickSaves( "com_numQuickSaves", "2", CVAR_GAME | CVAR_NOCHEAT | CVAR_INTEGER | CVAR_ARCHIVE, 
 	"How many quicksaves to retain. Reducing the number won't delete any that you already have.", 1.0f, 100000.0f );
+idCVar	idSessionLocal::com_quickSaveName( "com_quickSaveName", "Quicksave", CVAR_GAME | CVAR_NOCHEAT | CVAR_ARCHIVE,
+	"Base name of the quicksave file. Suffix '_N.save' is appended." );
+
 
 // stgatilov: allow choosing format for savegame previews
 idCVar	com_savegame_preview_format( "com_savegame_preview_format", "jpg", CVAR_GAME | CVAR_ARCHIVE, "Image format used to store previews for game saves: tga/jpg." );
@@ -1668,8 +1671,7 @@ const idStr GetNextQuicksaveFilename()
 	// Count the number of quicksaves and remember the oldest one we saw
 	idStr oldestFile;
 	int quicksaveCounter = 0;
-	idStr quicksaveName = common->Translate( "#str_07178" );
-	quicksaveName.Replace( " ", "_" ); // grayman #4398
+	idStr quicksaveName = idSessionLocal::com_quickSaveName.GetString();
 
 	for ( int i = 0; i < fileList.Num(); i++ )
 	{
@@ -1708,9 +1710,8 @@ const idStr GetMostRecentQuicksaveFilename()
 
 	// fileTimes is sorted, most recent first. Find the first quick save
 	idStr filename;
-	idStr quicksaveName = common->Translate( "#str_07178" );
-	quicksaveName.Replace( " ", "_" ); // grayman #4398
-	
+	idStr quicksaveName = idSessionLocal::com_quickSaveName.GetString();
+
 	int idx = 0;
 	for ( ; idx < fileList.Num(); idx++ )
 	{
@@ -2618,6 +2619,16 @@ void idSessionLocal::Draw() {
 		// NOTE that you can't use this for aviGame recording, it will tick at real com_frameTime between screenshots..
 		ScheduleTonemap( true );
 		guiTest->Redraw( com_frameTime );
+	} else if ( readDemo ) {
+		// Render-demo playback must take priority over the menu GUI left active
+		// when Stop() was called before StartPlayingRenderDemo(). Otherwise the
+		// GUI is drawn over every frame and the recorded 3D view is never rendered.
+		rw->RenderScene( currentDemoRenderView );
+		renderSystem->DrawDemoPics();
+		// RenderScene queues the 3D view, but unlike the game drawing path it
+		// does not schedule the final tonemap/presentation command. Without it,
+		// timedemo playback advances while the queued scene is never presented.
+		ScheduleTonemap();
 	} else if ( guiActive && !guiActive->State().GetBool( "gameDraw" ) ) {
 		ScheduleTonemap( true );
 
@@ -2628,9 +2639,6 @@ void idSessionLocal::Draw() {
 
 		guiActive->UpdateSubtitles();	//stgatilov #2454
 		guiActive->Redraw( com_frameTime );
-	} else if ( readDemo ) {
-		rw->RenderScene( currentDemoRenderView );
-		renderSystem->DrawDemoPics();
 	} else if ( mapSpawned ) {
 		bool gameDraw = false;
 		// normal drawing for both single and multi player

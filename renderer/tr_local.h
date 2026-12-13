@@ -100,7 +100,8 @@ typedef enum {
 	DC_SET_PORTAL_STATE,
 	DC_UPDATE_SOUNDOCCLUSION,
 	DC_GUI_MODEL,
-	DC_SET_PLAYER_PORTAL_LOSS	// grayman #3042
+	DC_SET_PLAYER_PORTAL_LOSS,	// grayman #3042
+	DC_PORTALSKYVIEW			// archived portal-sky camera for render-demo playback
 } demoCommand_t;
 
 typedef enum {
@@ -582,6 +583,9 @@ typedef struct viewDef_s {
 
 	bool				IsLightGem() const {
 		return renderView.viewID < 0;
+	}
+	bool				IsGuiRenderView() const {
+		return renderView.viewType == RVT_GUI;
 	}
 } viewDef_t;
 
