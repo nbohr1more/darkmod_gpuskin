@@ -14,7 +14,7 @@ Project: The Dark Mod (http://www.thedarkmod.com/)
 ******************************************************************************/
 
 // Screen-space blocker search for contact hardening of soft stencil shadows (SSABSS).
-// Used both by the penumbra pre-pass (stencil_penumbra.frag.glsl) and by the interaction shader.
+// Used by the interaction shader and the shadow map filter pass.
 
 #pragma tdm_include "tdm_utils.glsl"
 

@@ -67,7 +67,6 @@ idCVar r_useCachedDynamicModels( "r_useCachedDynamicModels", "1", CVAR_RENDERER 
 idCVar r_softShadowsQuality( "r_softShadowsQuality", "0", CVAR_RENDERER | CVAR_INTEGER | CVAR_ARCHIVE, "Number of samples in soft shadows blur. 0 = hard shadows, 6 = low-quality, 24 = good, 96 = perfect" );
 idCVar r_softShadowsFilter( "r_softShadowsFilter", "1", CVAR_RENDERER | CVAR_INTEGER | CVAR_ARCHIVE, "Sampling of shadow map soft shadows: 0 - same pattern in every pixel (bands), 1 - pattern rotated per pixel with tent weights (smoother penumbra)", 0, 1 );
 idCVar r_softShadowsRadius( "r_softShadowsRadius", "1.0", CVAR_RENDERER | CVAR_FLOAT | CVAR_ARCHIVE, "Radius of light source for soft shadows. Decreasing it makes soft shadows less blurry." );
-idCVar r_softShadowsWedgeLog( "r_softShadowsWedgeLog", "0", CVAR_RENDERER | CVAR_BOOL, "print why a shadow caster has no wedges (CPU shadow volume), once per model and reason" );
 
 //stgatilov #4825: see also
 //  http://forums.thedarkmod.com/topic/19139-nonsmooth-graphics-due-to-bumpmapping/

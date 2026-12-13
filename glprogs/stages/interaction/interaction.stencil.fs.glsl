@@ -26,9 +26,7 @@ uniform int u_shadowCapture;	// r_shadowCapture: output the shadow term of this 
 #define TDM_allow_ARB_texture_gather STGATILOV_USEGATHER
 #define SHADOWMAP_NO_FALL_ANGLE_LIMITER 1
 #pragma tdm_include "tdm_shadowmaps.glsl"	// declares u_lightRadiusScale, used by the soft stencil code below too
-#define SSABSS_PREGAP
 #pragma tdm_include "tdm_shadowstencilsoft.glsl"
-#pragma tdm_include "tdm_shadowstencilcontact.glsl"
 
 uniform vec4 u_shadowRect;
 uniform sampler2D u_shadowMap;
@@ -43,79 +41,6 @@ uniform sampler2D u_stencilMipmapsTexture;
 uniform ivec2 u_stencilMipmapsLevel;
 uniform vec4 u_stencilMipmapsScissor;
 
-// screen-space contact march for stencil shadows (r_stencilSoftContact): darkens depth-based leaks in creases
-// (wall meets ground, desk meets ground). It can only darken. Uses the same tuning cvars as shadow map contact shadows.
-uniform vec3 u_globalViewOrigin;
-uniform vec3 u_globalLightOrigin;
-uniform vec3 u_shadowMapContact;	// (strength, ray length in world units, number of steps)
-uniform vec2 u_shadowMapContactCrease;	// (1 = march only in creases measured from the depth buffer, 0 = everywhere; ring radius in world units)
-uniform vec2 u_shadowMapContactCone;	// (growth of the contact cone per world unit along the ray; radius around the light origin where nothing blocks)
-uniform vec2 u_shadowMapContactBlur;
-uniform float u_shadowMapContactThickness;
-uniform vec2 u_shadowMapSsaoFade;	// full within x units from the viewer, fades out at y units (y = 0: no fading)
-uniform float u_stencilContactGate;	// r_stencilSoftContactGate
-uniform int u_stencilContactDebug;	// r_stencilSoftContactDebug
-// debug values of the last stencilContactLit call: (crease weight, weight after near-shadow gate, occlusion)
-vec3 g_contactDbg = vec3(0.0);
-
-float stencilContactLit(vec3 objectToLight, vec3 objectNormal, float softShadow) {
-	float contactFade = 1.0;
-	if (u_shadowMapSsaoFade.y > 0.0) {
-		float viewDist = length(u_globalViewOrigin - u_globalLightOrigin + var_LightDirWorld);
-		contactFade = 1.0 - smoothstep(u_shadowMapSsaoFade.x, u_shadowMapSsaoFade.y, viewDist);
-		if (contactFade <= 0.01)
-			return 1.0;
-	}
-	vec2 texSize = vec2(textureSize(u_stencilTexture, 0));
-	vec2 pixSize = 1.0 / texSize;
-	vec2 uvMin = 0.5 * pixSize;
-	vec2 uvMax = 1.0 - 0.5 * pixSize;
-	vec3 P_v = viewPosFromUvDepth(u_projectionMatrix, gl_FragCoord.xy * pixSize, gl_FragCoord.z);
-	mat3 mv3 = mat3(u_modelViewMatrix);
-	vec3 N_v = normalize(mv3 * objectNormal);
-	if (dot(N_v, -P_v) < 0.0)
-		N_v = -N_v;
-	float noise = interleavedGradientNoise(gl_FragCoord.xy);
-	if (u_shadowMapContactCrease.x > 0.5) {
-		contactFade *= contactCreaseFactor(u_depthTexture, u_projectionMatrix, P_v, N_v, u_shadowMapContactCrease.y, noise, uvMin, uvMax);
-		g_contactDbg.x = contactFade;
-		if (contactFade <= 0.01)
-			return 1.0;
-	}
-	if (softShadow > 0.98) {
-		// a leak is a lit pixel right next to shadow: far from any stencil shadow the march only finds false blockers
-		// taps stay inside the part of the stencil texture which was filled for this light
-		vec2 tapMin = uvMin;
-		vec2 tapMax = uvMax;
-		if (u_stencilMipmapsLevel.x >= 0) {
-			tapMin = max(tapMin, (u_stencilMipmapsScissor.xy + 0.5) * pixSize);
-			tapMax = min(tapMax, (u_stencilMipmapsScissor.zw + 0.5) * pixSize);
-		}
-		float nearShadow = 0.0;
-		for (int ring = 0; ring < 2 && nearShadow < 1.0; ring++) {
-			float R = ring == 0 ? u_stencilContactGate : 2.5 * u_stencilContactGate;
-			for (int i = 0; i < 8; i++) {
-				float a = (float(i) + 0.5 * float(ring)) * 0.785398;
-				vec2 tc = clamp((gl_FragCoord.xy + vec2(cos(a), sin(a)) * R) * pixSize, tapMin, tapMax);
-				nearShadow += fetchStencilShadowTexture(u_stencilTexture, tc) < 0.5 ? 0.5 : 0.0;
-			}
-		}
-		contactFade *= smoothstep(0.0, 1.0, nearShadow);
-		g_contactDbg.y = contactFade;
-		if (contactFade <= 0.01)
-			return 1.0;
-	}
-	vec3 lightPos_v = P_v + mv3 * objectToLight;
-	float occlusion = ssabssContactOcclusionBlurred(
-		u_depthTexture, u_projectionMatrix,
-		P_v, N_v, lightPos_v, u_shadowMapContact.y, int(u_shadowMapContact.z + 0.5),
-		noise, uvMin, uvMax, u_shadowMapContactThickness, u_shadowMapContactBlur.x, u_shadowMapContactBlur.y,
-		u_shadowMapContactCone.x, u_shadowMapContactCone.y
-	);
-	g_contactDbg.z = occlusion;
-	return 1.0 - u_shadowMapContact.x * contactFade * occlusion;
-}
-
 // r_shadows 3: analytic penumbra wedges (stencil_wedge.*) are accumulated in the penumbra texture as a signed delta of occlusion;
 // u_penumbraMode: 2 = wedge delta added to binary stencil, 3 = stencil counts overlapping volumes
 uniform int u_penumbraMode;
@@ -127,8 +52,7 @@ uniform float u_wedgeMinBlurPx;
 uniform float u_wedgeLodDist;	// view distance beyond which the filtered stencil shadows replace wedges (0 = never)
 uniform float u_wedgeFallbackInner;
 uniform int u_wedgeFallback;
-uniform int u_wedgeDebug;	// r_softShadowsWedgeDebug
-vec3 g_wedgeDbg = vec3(0.0);	// 1 = geometry without wedges (no GPU shadow volume) gets filtered stencil shadows
+uniform sampler2D u_penumbraTexture;	// R = wedge delta of occlusion, G = wedge coverage
 
 float wedgeLinearZ(float depth) {
 	return -u_projectionMatrix[3][2] / (2.0 * depth - 1.0 + u_projectionMatrix[2][2]);
@@ -277,10 +201,8 @@ void main() {
 				edge = edge || texelFetch(u_stencilTexture, tc, 0).r != stC;
 				cov += texelFetch(u_penumbraTexture, tc, 0).g;
 			}
-			g_wedgeDbg = vec3(edge ? 1.0 : 0.0, min(cov, 1.0), 0.0);
 			if (edge) {
 				wedgeW = min(wedgeW, clamp(cov * 0.5, 0.0, 1.0));
-				g_wedgeDbg.z = 1.0 - wedgeW;
 				fallbackInShadow = stC > 128u;
 			}
 		}
@@ -301,18 +223,8 @@ void main() {
 				ssabssShadow = min(ssabssShadow, u_wedgeFallbackInner);
 			softShadow = u_penumbraMode < 2 ? ssabssShadow : mix(ssabssShadow, softShadow, wedgeW);
 		}
-		if (checkFlag(u_flags, SFL_INTERACTION_SHADOW_MAP_CONTACT) && softShadow > 0.02)
-			softShadow = min(softShadow, stencilContactLit(objectToLight, objectNormal, softShadow));
 		captureShadow = softShadow;
 		FragColor.rgb *= softShadow;
-		// r_stencilSoftContactDebug: 1 = crease weight, 2 = weight after the near-shadow gate, 3 = occlusion, 4 = shadow term (white = lit)
-		// r_softShadowsWedgeDebug: 1 = (stencil edge near, wedge coverage near, fallback chosen) as rgb; 2 = shadow term
-		if (u_wedgeDebug == 1) FragColor.rgb = g_wedgeDbg;
-		if (u_wedgeDebug == 2) FragColor.rgb = vec3(softShadow);
-		if (u_stencilContactDebug == 1) FragColor.rgb = vec3(g_contactDbg.x);
-		if (u_stencilContactDebug == 2) FragColor.rgb = vec3(g_contactDbg.y);
-		if (u_stencilContactDebug == 3) FragColor.rgb = vec3(g_contactDbg.z);
-		if (u_stencilContactDebug == 4) FragColor.rgb = vec3(softShadow);
 	}
 	// alpha-tested casters (foliage, grates) are not in stencil: they are in a small shadow map
 	// (skipped if the pixel is already unlit: facing away, or in the stencil shadow)

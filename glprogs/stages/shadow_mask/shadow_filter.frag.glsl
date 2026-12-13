@@ -41,7 +41,6 @@ uniform mat4 u_projectionMatrix;
 uniform vec3 u_lightPosView;	// light origin in view space
 uniform float u_softRadius;
 uniform int u_softQuality;
-uniform int u_debugMode;
 
 void main() {
 	vec2 texSize = vec2(textureSize(u_depthTexture, 0));
@@ -60,13 +59,10 @@ void main() {
 
 	// the same shortcut as the light-space filter: no blocker in the search cone of a lit pixel means no penumbra reaches it
 	vec2 maskHere = texelFetch(u_maskTexture, ivec2(gl_FragCoord.xy), 0).rg;
-	if (u_debugMode == 1) { FragColor = vec4(maskHere.r, 0.0, 0.0, 1.0); return; }
-	if (u_debugMode == 2) { FragColor = vec4(maskHere.g < 0.0 ? 0.0 : clamp(maskHere.g / 50.0, 0.02, 1.0), 0.0, 0.0, 1.0); return; }
 	if (maskHere.r > 0.999 && maskHere.g < 0.0) {
 		FragColor = vec4(1.0, 0.0, 0.0, 1.0);
 		return;
 	}
-	if (u_debugMode == 3) { FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
 
 	g_ssabssFragZ = depth;
 	g_ssabssFragW = 1.0 / max(-P_v.z, 1e-3);	// w of clip space = eye distance

@@ -35,36 +35,6 @@ idCVar r_shadowMapOnTranslucent(
 	"Note: stencil shadows cannot work on translucent objects."
 );
 
-idCVar r_stencilSoftContact(
-	"r_stencilSoftContact", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT,
-	"Soft stencil shadows: strength (0..1) of the screen-space contact ray march which darkens depth-based light leaks in creases of world surfaces. 0 = off.\n"
-	"Tuned by r_shadowMapContactDist/Steps/Thickness/Blur/BlurDark/CreaseRadius and the leak distance fade cvars. Crease mode follows r_shadowMapContactCreaseMode (0 = everywhere, otherwise only in creases).",
-	0.0f, 1.0f
-);
-
-idCVar r_stencilSoftContactCone(
-	"r_stencilSoftContactCone", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT,
-	"Soft stencil shadows: growth of the contact march cone per world unit along the ray (the shadow map version is r_shadowMapContactCone). The stencil shadow already has its own penumbra, so 0 (hard ray) avoids a second halo.",
-	0.0f, 1.0f
-);
-
-idCVar r_stencilSoftContactBlur(
-	"r_stencilSoftContactBlur", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT,
-	"Soft stencil shadows: base radius (world units) of the contact march cone (the shadow map version is r_shadowMapContactBlur).",
-	0.0f, 16.0f
-);
-
-idCVar r_stencilSoftContactGate(
-	"r_stencilSoftContactGate", "3", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT,
-	"Soft stencil shadows: the contact march runs on lit pixels only within this distance (pixels) of a stencil shadow, the second search ring is 2.5 times farther. Smaller = the march fixes only the leaks right next to a shadow and adds no halo around it.",
-	1.0f, 16.0f
-);
-
-idCVar r_stencilSoftContactDebug(
-	"r_stencilSoftContactDebug", "0", CVAR_RENDERER | CVAR_INTEGER,
-	"r_stencilSoftContact debug view of world surfaces (add one light at a time): 1 = crease weight, 2 = weight after the near-shadow gate, 3 = occlusion, 4 = final shadow term. 0 = off."
-);
-
 struct InteractionStage::Uniforms : GLSLUniformGroup {
 	UNIFORM_GROUP_DEF( Uniforms )
 
@@ -92,8 +62,6 @@ struct InteractionStage::Uniforms : GLSLUniformGroup {
 	DEFINE_UNIFORM( sampler, screenSoftTexture )
 	DEFINE_UNIFORM( int, screenSoft )
 	DEFINE_UNIFORM( int, penumbraMode )
-	DEFINE_UNIFORM( int, ssabssPregap )
-	DEFINE_UNIFORM( float, ssabssMerge )
 	DEFINE_UNIFORM( float, wedgeMinBlurPx )
 	DEFINE_UNIFORM( float, wedgeLodDist )
 	DEFINE_UNIFORM( int, wedgeFallback )
@@ -105,8 +73,6 @@ struct InteractionStage::Uniforms : GLSLUniformGroup {
 	DEFINE_UNIFORM( float, shadowMapContactThickness )
 	DEFINE_UNIFORM( vec2, shadowMapContactBlur )
 	DEFINE_UNIFORM( vec2, shadowMapContactCone )
-	DEFINE_UNIFORM( int, stencilContactDebug )
-	DEFINE_UNIFORM( float, stencilContactGate )
 	DEFINE_UNIFORM( float, stencilSoftMaxBlur )
 	DEFINE_UNIFORM( float, lightRadiusScale )
 	DEFINE_UNIFORM( float, shadowMapMinAngle )
@@ -118,15 +84,12 @@ struct InteractionStage::Uniforms : GLSLUniformGroup {
 	DEFINE_UNIFORM( float, ssabssBlockerSteps )
 	DEFINE_UNIFORM( float, ssabssBlockerCone )
 	DEFINE_UNIFORM( float, ssabssBlockerBias )
-	DEFINE_UNIFORM( float, ssabssBlockerRelax )
 	DEFINE_UNIFORM( float, ssabssFallback )
 	DEFINE_UNIFORM( float, ssabssFarBlend )
 	DEFINE_UNIFORM( float, penumbraCapScale )
 	DEFINE_UNIFORM( float, ssabssWidthScale )
-	DEFINE_UNIFORM( float, viewHalfDist )
 	DEFINE_UNIFORM( int, shadowCapture )
 	DEFINE_UNIFORM( float, wedgeFallbackInner )
-	DEFINE_UNIFORM( int, wedgeDebug )
 	DEFINE_UNIFORM( vec2, shadowMapContactCrease )
 	DEFINE_UNIFORM( vec2, shadowMapSsaoFade )
 	DEFINE_UNIFORM( vec4, shadowRect )
@@ -353,23 +316,17 @@ void InteractionStage::DrawInteractions( const viewDef_t *viewDef, const viewLig
 		uniforms->stencilMipmapsLevel.Set( -1, -1 );
 	}
 
-	// penumbra pre-pass / wedge buffer of soft stencil shadows
+	// wedge buffer of soft stencil shadows (r_shadows 3)
 	const int wedgeMode = R_SoftShadowsWedgeMode();
 	bool useWedge = penumbraImage && wedgeMode > 0 && r_softShadowsQuality.GetBool() && !viewDef->IsLightGem() && vLight->shadowMapPage.width <= 0;
-	bool usePenumbra = !useWedge && penumbraImage && r_softShadowsQuality.GetBool() && !viewDef->IsLightGem() && vLight->shadowMapPage.width <= 0;
-	uniforms->penumbraMode.Set( useWedge ? ( wedgeMode >= 2 ? 3 : 2 ) : ( usePenumbra ? 1 : 0 ) );
-	{
-		extern idCVar r_softShadowsBlockerMerge;
-		uniforms->ssabssMerge.Set( r_softShadowsBlockerMerge.GetFloat() );
-	}
-	uniforms->ssabssPregap.Set( usePenumbra ? 1 : 0 );	// only r_shadows 1: the blocker pre-pass; the wedge buffer of r_shadows 3 is left alone
+	uniforms->penumbraMode.Set( useWedge ? ( wedgeMode >= 2 ? 3 : 2 ) : 0 );
 	{
 		extern idCVar r_softShadowsWedgeMinBlur, r_softShadowsWedgeLodDist, r_softShadowsWedgeFallback;
 		uniforms->wedgeMinBlurPx.Set( idMath::Fmax( r_softShadowsWedgeMinBlur.GetFloat(), 0.0f ) );
 		uniforms->wedgeLodDist.Set( idMath::Fmax( r_softShadowsWedgeLodDist.GetFloat(), 0.0f ) );
 		uniforms->wedgeFallback.Set( r_softShadowsWedgeFallback.GetBool() ? 1 : 0 );
 	}
-	if ( useWedge || usePenumbra ) {
+	if ( useWedge ) {
 		GL_SelectTexture( TU_SHADOW_PENUMBRA );
 		penumbraImage->Bind();
 	}
@@ -500,28 +457,6 @@ void InteractionStage::ChooseInteractionProgram( const viewLight_t *vLight, bool
 		}
 	}
 
-	// stencil light: screen-space contact march for creases (the local list drops the flag later: world surfaces only)
-	if ( r_stencilSoftContact.GetFloat() > 0.0f && doShadows && vLight->shadowMapPage.width <= 0 && !vLight->lightShader->IsAmbientLight()
-		&& ( vLight->globalShadows || vLight->localShadows ) && r_softShadowsQuality.GetInteger() > 0 && !viewDef->IsLightGem() ) {
-		lightFlags |= SFL_INTERACTION_SHADOW_MAP_CONTACT;
-		extern idCVar r_shadowMapContactDist, r_shadowMapContactSteps, r_shadowMapContactThickness, r_shadowMapContactBlur, r_shadowMapContactBlurDark;
-		extern idCVar r_shadowMapContactCone, r_shadowMapContactLightRadius;
-		extern idCVar r_shadowMapContactCreaseMode, r_shadowMapContactCreaseRadius;
-		extern idCVar r_shadowMapCullFrontSsaoLeakNear, r_shadowMapCullFrontSsaoLeakDist;
-		uniforms->shadowMapContact.Set( r_stencilSoftContact.GetFloat(), r_shadowMapContactDist.GetFloat(), (float)r_shadowMapContactSteps.GetInteger() );
-		uniforms->shadowMapContactThickness.Set( r_shadowMapContactThickness.GetFloat() );
-		extern idCVar r_stencilSoftContactCone, r_stencilSoftContactBlur, r_stencilSoftContactGate;
-		uniforms->shadowMapContactBlur.Set( r_stencilSoftContactBlur.GetFloat(), r_shadowMapContactBlurDark.GetFloat() );
-		uniforms->shadowMapContactCone.Set( r_stencilSoftContactCone.GetFloat(), r_shadowMapContactLightRadius.GetFloat() );
-		uniforms->stencilContactGate.Set( r_stencilSoftContactGate.GetFloat() );
-		uniforms->stencilContactDebug.Set( r_stencilSoftContactDebug.GetInteger() );
-		// (mode: 1 = only in creases measured from the depth buffer, 0 = everywhere; ring radius in world units)
-		uniforms->shadowMapContactCrease.Set( r_shadowMapContactCreaseMode.GetInteger() == 0 ? 0.0f : 1.0f, r_shadowMapContactCreaseRadius.GetFloat() );
-		float fadeEnd = r_shadowMapCullFrontSsaoLeakDist.GetFloat();
-		float fadeStart = fadeEnd > 0.0f ? idMath::Fmin( r_shadowMapCullFrontSsaoLeakNear.GetFloat(), fadeEnd * 0.99f ) : 0.0f;
-		uniforms->shadowMapSsaoFade.Set( fadeStart, fadeEnd );
-	}
-
 	if ( doShadows && ( vLight->globalShadows || vLight->localShadows ) && !viewDef->IsLightGem() ) {
 		uniforms->softShadowsQuality.Set( r_softShadowsQuality.GetInteger() );
 	} else {
@@ -533,7 +468,7 @@ void InteractionStage::ChooseInteractionProgram( const viewLight_t *vLight, bool
 	uniforms->softShadowsFilter.Set( r_softShadowsFilter.GetInteger() );
 	extern idCVar r_stencilSoftMaxBlur;
 	uniforms->stencilSoftMaxBlur.Set( r_stencilSoftMaxBlur.GetFloat() );
-	extern idCVar r_softShadowsWedgeRadiusScale, r_softShadowsScreenMinBlurPx, r_softShadowsScreenBlurQuad, r_softShadowsOverlapDarken, r_softShadowsScreenFallback, r_softShadowsScreenFarBlend, r_softShadowsBlockerSteps, r_softShadowsBlockerCone, r_softShadowsBlockerBias, r_softShadowsWedgeMinAngle, r_softShadowsWedgeFallbackInner, r_softShadowsWedgeDebug, r_softShadowsPenumbraCap, r_softShadowsViewHalfDist, r_stencilSoftWidthScale, r_shadowMapScreenSoftWidthScale;
+	extern idCVar r_softShadowsWedgeRadiusScale, r_softShadowsScreenMinBlurPx, r_softShadowsScreenBlurQuad, r_softShadowsOverlapDarken, r_softShadowsScreenFallback, r_softShadowsScreenFarBlend, r_softShadowsBlockerSteps, r_softShadowsBlockerCone, r_softShadowsBlockerBias, r_softShadowsWedgeMinAngle, r_softShadowsWedgeFallbackInner, r_softShadowsPenumbraCap, r_stencilSoftWidthScale, r_shadowMapScreenSoftWidthScale;
 	uniforms->lightRadiusScale.Set( r_softShadowsWedgeRadiusScale.GetFloat() );
 	{
 		extern idCVar r_softShadowsWedgeMinAngle, r_shadowMapMinBlurTexels;
@@ -547,18 +482,12 @@ void InteractionStage::ChooseInteractionProgram( const viewLight_t *vLight, bool
 	uniforms->ssabssBlockerSteps.Set( r_softShadowsBlockerSteps.GetFloat() );
 	uniforms->ssabssBlockerCone.Set( r_softShadowsBlockerCone.GetFloat() );
 	uniforms->ssabssBlockerBias.Set( r_softShadowsBlockerBias.GetFloat() );
-	{
-		extern idCVar r_softShadowsBlockerRelax;
-		uniforms->ssabssBlockerRelax.Set( r_softShadowsBlockerRelax.GetFloat() );
-	}
 	uniforms->ssabssFallback.Set( idMath::Fmax( r_softShadowsScreenFallback.GetFloat(), 0.0f ) );
 	uniforms->ssabssFarBlend.Set( idMath::ClampFloat( 0.0f, 1.0f, r_softShadowsScreenFarBlend.GetFloat() ) );
 	uniforms->ssabssWidthScale.Set( idMath::Fmax( r_stencilSoftWidthScale.GetFloat(), 0.0f ) );
 	uniforms->shadowCapture.Set( shadowCaptureMode ? 1 : 0 );
 	uniforms->penumbraCapScale.Set( idMath::Fmax( r_softShadowsPenumbraCap.GetFloat(), 0.0f ) );
-	uniforms->viewHalfDist.Set( idMath::Fmax( r_softShadowsViewHalfDist.GetFloat(), 0.0f ) );
 	uniforms->wedgeFallbackInner.Set( r_softShadowsWedgeFallbackInner.GetFloat() );
-	uniforms->wedgeDebug.Set( r_softShadowsWedgeDebug.GetInteger() );
 	uniforms->softShadowsRadius.Set( r_softShadowsRadius.GetFloat() ); // for soft stencil and all shadow maps
 	extern idCVar r_shadowMapDebug;
 	uniforms->shadowMapDebug.Set( vLight->shadowMapPage.width > 0 ? r_shadowMapDebug.GetInteger() : 0 );
@@ -1003,11 +932,6 @@ idCVar r_shadowMapScreenSoftTaps(
 	"r_shadowMapScreenSoft: number of shadow map taps of the blocker search per pixel (capped by r_softShadowsQuality). The penumbra itself is filtered in screen space, "
 	"so the search can be sparse (the pattern is rotated per pixel). Lower = faster."
 );
-idCVar r_shadowMapScreenSoftDebug(
-	"r_shadowMapScreenSoftDebug", "0", CVAR_RENDERER | CVAR_INTEGER,
-	"r_shadowMapScreenSoft debug: the world shadow term is replaced by 1 = hard shadow of the mask pass, 2 = blocker gap (white = 50 units, black = none), "
-	"3 = pixels skipped by the early-out (white), 0 = off"
-);
 
 namespace {
 	struct ScreenSoftMaskUniforms : GLSLUniformGroup {
@@ -1046,12 +970,10 @@ namespace {
 		DEFINE_UNIFORM( float, ssabssBlockerBias )
 		DEFINE_UNIFORM( float, ssabssFallback )
 		DEFINE_UNIFORM( float, ssabssFarBlend )
-		DEFINE_UNIFORM( int, debugMode )
-		DEFINE_UNIFORM( vec4, region )
+			DEFINE_UNIFORM( vec4, region )
 		DEFINE_UNIFORM( float, penumbraCapScale )
 		DEFINE_UNIFORM( float, ssabssWidthScale )
-		DEFINE_UNIFORM( float, viewHalfDist )
-	};
+		};
 }
 
 void InteractionStage::ShutdownScreenSoft() {
@@ -1150,7 +1072,7 @@ bool InteractionStage::FillScreenSoftShadow( const viewDef_t *viewDef, const vie
 
 	extern idCVar r_softShadowsFilter, r_softShadowsWedgeMinAngle, r_shadowMapMinBlurTexels, r_stencilSoftMaxBlur;
 	extern idCVarBool r_shadowMapCullFront;
-	extern idCVar r_softShadowsWedgeRadiusScale, r_softShadowsScreenMinBlurPx, r_softShadowsScreenBlurQuad, r_softShadowsOverlapDarken, r_softShadowsScreenFallback, r_softShadowsScreenFarBlend, r_softShadowsBlockerSteps, r_softShadowsBlockerCone, r_softShadowsBlockerBias, r_softShadowsWedgeMinAngle, r_softShadowsPenumbraCap, r_softShadowsViewHalfDist, r_stencilSoftWidthScale, r_shadowMapScreenSoftWidthScale;
+	extern idCVar r_softShadowsWedgeRadiusScale, r_softShadowsScreenMinBlurPx, r_softShadowsScreenBlurQuad, r_softShadowsOverlapDarken, r_softShadowsScreenFallback, r_softShadowsScreenFarBlend, r_softShadowsBlockerSteps, r_softShadowsBlockerCone, r_softShadowsBlockerBias, r_softShadowsWedgeMinAngle, r_softShadowsPenumbraCap, r_stencilSoftWidthScale, r_shadowMapScreenSoftWidthScale;
 
 	// pass 1: hard shadow + blocker gap
 	GL_SelectTexture( TU_SHADOW_DEPTH );
@@ -1219,10 +1141,8 @@ bool InteractionStage::FillScreenSoftShadow( const viewDef_t *viewDef, const vie
 		fu->ssabssBlockerBias.Set( r_softShadowsBlockerBias.GetFloat() );
 		fu->ssabssFallback.Set( idMath::Fmax( r_softShadowsScreenFallback.GetFloat(), 0.0f ) );
 		fu->ssabssFarBlend.Set( idMath::ClampFloat( 0.0f, 1.0f, r_softShadowsScreenFarBlend.GetFloat() ) );
-		fu->debugMode.Set( r_shadowMapScreenSoftDebug.GetInteger() );
 		fu->ssabssWidthScale.Set( idMath::Fmax( r_shadowMapScreenSoftWidthScale.GetFloat(), 0.0f ) );
 		fu->penumbraCapScale.Set( idMath::Fmax( r_softShadowsPenumbraCap.GetFloat(), 0.0f ) );
-		fu->viewHalfDist.Set( idMath::Fmax( r_softShadowsViewHalfDist.GetFloat(), 0.0f ) );
 		fu->region.Set( (float)x, (float)y, (float)( x + w - 1 ), (float)( y + h - 1 ) );
 
 		// the SSABSS filter takes the sample disk from the same uniforms as the interaction programs (the Poisson disk is needed with r_softShadowsDisk 1)

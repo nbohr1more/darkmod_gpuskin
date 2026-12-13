@@ -2,18 +2,10 @@
 #pragma tdm_include "tdm_shadowstencilsoft_shared.glsl"
 #pragma tdm_include "tdm_poissondisk.glsl"  // note: adds uniforms (u_softShadowsDiskStencil selects the disk, see r_softShadowsDisk)
 
-#ifdef SSABSS_PREGAP
-// stencil_penumbra pre-pass (r_shadows 1 only): R = nearest, G = farthest blocker distance found per pixel (-1 = none)
-uniform sampler2D u_penumbraTexture;
-uniform int u_ssabssPregap;
-// 1 = u_penumbraTexture holds the blocker pre-pass (not the wedge buffer)
-uniform float u_ssabssMerge;	// r_softShadowsBlockerMerge: 0 = nearest of the nearest / farthest of the farthest, 1 = mean of the nearest, 2 = smallest nearest, 3 = mean of the nearest and mean of the farthest
-#endif
 float g_ssabssDbgGap = -1.0;	// capture diagnostic: farthest blocker distance found by the depth search (-1 = none)
 uniform float u_stencilSoftMaxBlur;	// r_stencilSoftMaxBlur
 uniform float u_ssabssMinAngle;	// r_softShadowsWedgeMinAngle: the same angular floor of the light radius as in the wedges
 uniform float u_ssabssBlockerSteps;	// r_softShadowsBlockerSteps (0 = quality based)
-uniform float u_ssabssBlockerRelax;	// r_softShadowsBlockerRelax
 uniform float u_ssabssBlockerBias;	// r_softShadowsBlockerBias: scale of the depth bias of the blocker search
 uniform float u_ssabssBlockerCone;	// r_softShadowsBlockerCone: scale of the cone angle of the blocker search
 uniform float u_ssabssFallback;	// r_softShadowsScreenFallback: width as fraction of the fitted cap when no blocker is found
@@ -23,7 +15,6 @@ uniform float u_ssabssOverlapDarken;	// r_softShadowsOverlapDarken: extra darkne
 uniform float u_ssabssBlurQuad;	// r_softShadowsScreenBlurQuad: 0 = max(physical, floor), 1 = sqrt(physical^2 + floor^2) (wedges: physical penumbra + a fixed blur)
 uniform float u_ssabssWidthScale;	// calibration: a disk blur of radius r makes a transition ~2r wide, wedges make exactly the physical width
 uniform float u_penumbraCapScale;	// r_softShadowsPenumbraCap
-uniform float u_viewHalfDist;	// r_softShadowsViewHalfDist
 
 // Set to 0 if you prefer static sample pattern over per-pixel IGN rotation
 #define SSABSS_ROTATE_SAMPLES 1
@@ -169,14 +160,10 @@ vec2 estimateContactBlockerDist(
 		if (dz > bias && dist3D < maxSearchDist) {
 			// Require blocker to rise above the receiver's tangent plane (avoids curved self-hardening)
 			// and to lie on the light's side of the receiver (a surface which is merely closer to the camera is no blocker)
-			// r_softShadowsBlockerRelax: surfaces which face the camera but not the light (the far side of a blocker, seen in the depth buffer
-			// instead of the side facing the light) are accepted too, and the distance is measured along the ray to the light
 			float along = dot(L_dir, diff);
-			bool relax = u_ssabssBlockerRelax > 0.0;
-			if (dot(N_v, diff) > 0.08 * dist3D && along > (relax ? 0.15 : 0.5) * dist3D) {
-				float dd = relax ? along : dist3D;
-				minBlockerDist = min(minBlockerDist, dd);
-				maxBlockerDist = max(maxBlockerDist, dd);
+			if (dot(N_v, diff) > 0.08 * dist3D && along > 0.5 * dist3D) {
+				minBlockerDist = min(minBlockerDist, dist3D);
+				maxBlockerDist = max(maxBlockerDist, dist3D);
 			}
 		}
 	}
@@ -277,58 +264,12 @@ float computeStencilSoftShadow(
 			occ = vec2(maskGap);
 	}
 #else
-	vec2 occ = vec2(-1.0);
-#ifdef SSABSS_PREGAP
-	if (u_ssabssPregap != 0) {
-		// merge the blockers found by the neighbouring pixels (each has different noise) that lie on the same surface
-		ivec2 c = ivec2(gl_FragCoord.xy);
-		ivec2 hiC = textureSize(u_penumbraTexture, 0) - ivec2(1);
-		float zc = abs(P_v.z);
-		float dn = 1e9;
-		float df = -1.0;
-		float sumN = 0.0;
-		float sumF = 0.0;
-		float cntN = 0.0;
-		for (int j = -2; j <= 2; ++j) {
-			for (int i = -2; i <= 2; ++i) {
-				ivec2 q = clamp(c + ivec2(i, j), ivec2(0), hiC);
-				vec2 g = texelFetch(u_penumbraTexture, q, 0).rg;
-				if (g.x < 0.0)
-					continue;
-				float zq = depthToZ(projectionMatrix, texelFetch(depthTexture, q, 0).r);
-				if (abs(zq - zc) > 0.02 * zc + 0.5)
-					continue;
-				dn = min(dn, g.x);
-				df = max(df, g.y);
-				sumN += g.x;
-				sumF += g.y;
-				cntN += 1.0;
-			}
-		}
-		if (df >= 0.0) {
-			// one blocker distance for both penumbras (like the shadow map mask: exact single gap), the farthest of the neighbours
-			// often belongs to another caster and widened the penumbra
-			// mode 3: where two casters overlap, the penumbra of the union of their shadows is the wider one (the nested half planes of the lights disk),
-			// which is the one of the farthest blocker from the receiver: the narrow penumbra comes from the nearest blocker, the wide one from the farthest
-			if (u_ssabssMerge > 2.5)
-				occ = vec2(sumN / cntN, sumF / cntN);
-			else if (u_ssabssMerge > 1.5)
-				occ = vec2(dn);
-			else if (u_ssabssMerge > 0.5)
-				occ = vec2(sumN / cntN);
-			else
-				occ = vec2(dn, df);
-		}
-	} else
-#endif
-	{
-		occ = estimateContactBlockerDist(
-			depthTexture, projectionMatrix,
-			P_v, N_v, L_dir, rawLightDist,
-			lightRadius, maxSearchDist, ign2, blockerSteps,
-			uvMin, uvMax
-		);
-	}
+	vec2 occ = estimateContactBlockerDist(
+		depthTexture, projectionMatrix,
+		P_v, N_v, L_dir, rawLightDist,
+		lightRadius, maxSearchDist, ign2, blockerSteps,
+		uvMin, uvMax
+	);
 #endif
 	g_ssabssDbgGap = occ.y;
 	float dNear = occ.x;
@@ -389,10 +330,6 @@ float computeStencilSoftShadow(
 	float k_contact = ssabssContactFactor(dNear, maxSearchDist, rawLightDist);
 	float blurRadiusWorld = r_far * k_contact;
 #endif
-
-	// farther from the viewer the shadows are harder: the blur is halved at u_viewHalfDist from the viewer (0 = off)
-	if (u_viewHalfDist > 0.0)
-		blurRadiusWorld = max(blurRadiusWorld / (1.0 + max(-P_v.z, 0.0) / u_viewHalfDist), 1e-3);
 
 	// 3. SSABSS tangent-plane basis + light-grazing elongation in object space
 	vec3 objL = objectToLight / rawLightDist;

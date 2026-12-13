@@ -109,47 +109,6 @@ bool R_ContactUsesWorldDepth( const viewDef_t *viewDef ) {
 	return r_shadowMapCullFront.GetBool() && r_shadowMapContact.GetFloat() > 0.0f
 		&& r_shadowMapContactWorldOnly.GetInteger() > 0 && R_EarlyDepthAvailable( viewDef );
 }
-idCVar r_shadowMapCullFrontBiasSlope(
-	"r_shadowMapCullFrontBiasSlope", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"With r_shadowMapCullFront: slope-scaled bias factor for shadow map depth (emulates polygon offset factor, in linear distance).\n"
-	"Positive moves stored surfaces towards the light (more shadow at contact), negative moves them away. 0 - off.",
-	-8.0f, 8.0f
-);
-idCVar r_shadowMapCullFrontBiasClamp(
-	"r_shadowMapCullFrontBiasClamp", "2", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"With r_shadowMapCullFrontBiasSlope: maximum slope-dependent bias in world units (emulates glPolygonOffsetClamp).",
-	0.0f, 64.0f
-);
-idCVar r_shadowMapCullFrontBiasUnits(
-	"r_shadowMapCullFrontBiasUnits", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"With r_shadowMapCullFront: constant bias of shadow map depth in world units. Positive moves stored surfaces towards the light. 0 - off.",
-	-8.0f, 8.0f
-);
-idCVar r_shadowMapCullFrontExpand(
-	"r_shadowMapCullFrontExpand", "0", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"With r_shadowMapCullFront: grow shadow casters by this many shadow map texels when they are rendered into shadow maps (uses geometry shader).\n"
-	"This closes light leaks at seams of casters. It is paid at rendering of the shadow map, not for every lit pixel.\n"
-	"Try 2-4. 0 - off.",
-	0.0f, 8.0f
-);
-idCVar r_shadowMapCullFrontExpandDist(
-	"r_shadowMapCullFrontExpandDist", "1200", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"With r_shadowMapCullFrontExpand: only lights whose volume reaches within this distance of the player (world units) get expanded shadow casters.\n"
-	"Light leaks of faraway lights are small on screen, and expansion has some cost. 0 - no limit.",
-	0.0f, 100000.0f
-);
-idCVar r_shadowMapCullFrontExpandNear(
-	"r_shadowMapCullFrontExpandNear", "300", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_FLOAT,
-	"With r_shadowMapCullFrontExpand and r_shadowMapCullFrontExpandDist: casters closer than this to the player (world units) are expanded fully,\n"
-	"then the expansion fades out smoothly to nothing at r_shadowMapCullFrontExpandDist.",
-	0.0f, 100000.0f
-);
-idCVar r_shadowMapCullFrontExpandWorldOnly(
-	"r_shadowMapCullFrontExpandWorldOnly", "1", CVAR_ARCHIVE | CVAR_RENDERER | CVAR_INTEGER,
-	"With r_shadowMapCullFrontExpand: restrict caster expansion to world/brush geometry so small props and AI do not bloat.\n"
-	"0 - all geometry, 1 - worldspawn and inline func_static brushes/patches, 2 - worldspawn only.",
-	0, 2, idCmdSystem::ArgCompletion_Integer<0, 2>
-);
 idCVar r_shadowMapDebug(
 	"r_shadowMapDebug", "0", CVAR_RENDERER | CVAR_INTEGER,
 	"Debug views of shadow map lighting (colors of lights are added, so use a single light):\n"
@@ -179,22 +138,12 @@ struct ShadowMapStage::Uniforms : GLSLUniformGroup {
 	DEFINE_UNIFORM( float, alphaTest )
 	DEFINE_UNIFORM( sampler, opaqueTexture )
 	DEFINE_UNIFORM( mat4, textureMatrix )
-	DEFINE_UNIFORM( vec3, depthBias )
-	DEFINE_UNIFORM( vec2, expandNdc )
-	DEFINE_UNIFORM( vec3, viewOrigin )
-	DEFINE_UNIFORM( vec2, expandFalloff )
 };
 
 ShadowMapStage::ShadowMapStage() {}
 
 void ShadowMapStage::Init() {
 	shadowMapShader = programManager->LoadFromFiles( "shadow_map", "stages/shadow_map/shadow_map.vert.glsl", "stages/shadow_map/shadow_map.frag.glsl" );
-	shadowMapBiasShader = programManager->LoadFromFiles( "shadow_map_bias", "stages/shadow_map/shadow_map.vert.glsl", "stages/shadow_map/shadow_map_bias.frag.glsl" );
-	// variants with geometry shader which expands casters (r_shadowMapCullFrontExpand)
-	idHashMapDict gsDefines;
-	gsDefines.Set( "SHADOW_MAP_GS", "1" );
-	shadowMapExpandShader = programManager->LoadFromFiles( "shadow_map_expand", "stages/shadow_map/shadow_map.vert.glsl", "stages/shadow_map/shadow_map.frag.glsl", "stages/shadow_map/shadow_map_expand.geom.glsl", gsDefines );
-	shadowMapExpandBiasShader = programManager->LoadFromFiles( "shadow_map_expand_bias", "stages/shadow_map/shadow_map.vert.glsl", "stages/shadow_map/shadow_map_bias.frag.glsl", "stages/shadow_map/shadow_map_expand.geom.glsl", gsDefines );
 }
 
 void ShadowMapStage::Shutdown() {}
@@ -210,24 +159,8 @@ void ShadowMapStage::Start( const viewDef_t *viewDef ) {
 		qglEnable( GL_CLIP_DISTANCE0 + i );
 	}
 
-	// the variant with depth bias writes gl_FragDepth, so it is used only when the bias is enabled
-	float biasSlope = r_shadowMapCullFrontBiasSlope.GetFloat();
-	float biasUnits = r_shadowMapCullFrontBiasUnits.GetFloat();
-	bool useBias = r_shadowMapCullFront && ( biasSlope != 0.0f || biasUnits != 0.0f );
-	// the variant with geometry shader grows casters, it is used only when expansion is enabled
-	expandTexels = r_shadowMapCullFront ? r_shadowMapCullFrontExpand.GetFloat() : 0.0f;
-	bool useExpand = expandTexels > 0.0f;
-	// choose programs: plain one and (if enabled) the one with geometry shader, which is used only for lights close to the player
-	biasParams = idVec3( biasSlope, r_shadowMapCullFrontBiasClamp.GetFloat(), biasUnits );
-	usesBias = useBias;
-	plainProgram = useBias ? shadowMapBiasShader : shadowMapShader;
-	expandProgram = useExpand ? ( useBias ? shadowMapExpandBiasShader : shadowMapExpandShader ) : nullptr;
-	expandDistance = r_shadowMapCullFrontExpandDist.GetFloat();
-	expandWorldMode = r_shadowMapCullFrontExpandWorldOnly.GetInteger();
-	viewOrigin = viewDef->renderView.vieworg;
-	lightExpandAllowed = false;
+	plainProgram = shadowMapShader;
 	plainLightUniformsDirty = false;
-	expandLightUniformsDirty = false;
 	activeProgram = nullptr;
 	SwitchProgram( plainProgram );
 }
@@ -238,20 +171,11 @@ void ShadowMapStage::SwitchProgram( GLSLProgram *program ) {
 		program->Activate();
 		uniforms = program->GetUniformGroup<Uniforms>();
 		uniforms->opaqueTexture.Set( 0 );
-		if ( usesBias )
-			uniforms->depthBias.Set( biasParams.x, biasParams.y, biasParams.z );
 	}
 	if ( program == plainProgram && plainLightUniformsDirty ) {
 		uniforms->lightOrigin.Set( currentLightOrigin );
 		uniforms->maxLightDistance.Set( currentMaxLightDistance );
 		plainLightUniformsDirty = false;
-	} else if ( program == expandProgram && expandLightUniformsDirty ) {
-		uniforms->lightOrigin.Set( currentLightOrigin );
-		uniforms->maxLightDistance.Set( currentMaxLightDistance );
-		uniforms->expandNdc.Set( currentExpandNdc );
-		uniforms->viewOrigin.Set( viewOrigin );
-		uniforms->expandFalloff.Set( currentExpandFalloff );
-		expandLightUniformsDirty = false;
 	}
 }
 
@@ -276,35 +200,18 @@ bool ShadowMapStage::ShouldDrawLight( const viewLight_t *vLight, const DrawMask 
 }
 
 void ShadowMapStage::DrawLight( const viewLight_t *vLight, const DrawMask &mask ) {
-	// expand casters only for lights which can affect what is near the player
-	lightExpandAllowed = false;
-	if ( expandProgram && !mask.alpha ) {
-		lightExpandAllowed = true;
-		if ( expandDistance > 0.0f ) {
-			float distToLightVolume = ( vLight->globalLightOrigin - viewOrigin ).Length() - vLight->maxLightDistance;
-			lightExpandAllowed = distToLightVolume < expandDistance;
-		}
-	}
 	// thin alpha cards: front and back are the same depth, so cull-front would make them shadow themselves completely
 	GL_Cull( mask.alpha ? CT_TWO_SIDED : ( r_shadowMapCullFront ? CT_BACK_SIDED : CT_TWO_SIDED ) );
 
 	currentLightOrigin = idVec4( vLight->globalLightOrigin.x, vLight->globalLightOrigin.y, vLight->globalLightOrigin.z, 0.0f );
 	currentMaxLightDistance = vLight->maxLightDistance;
 	plainLightUniformsDirty = true;
-	expandLightUniformsDirty = lightExpandAllowed;
 
 	const renderCrop_t &page = mask.alpha ? vLight->alphaShadowPage : vLight->shadowMapPage;
 	qglViewport( page.x, page.y, 6*page.width, page.width );
 	// note: scissor must be always applied for correctness, also it is not view-dependent
 	qglScissor( page.x, page.y, 6*page.width, page.width );
-	if ( lightExpandAllowed ) {
-		// the viewport is 6 faces wide, NDC range is 2 in both directions
-		currentExpandNdc = idVec2( expandTexels * 2.0f / ( 6 * page.width ), expandTexels * 2.0f / page.width );
-		float fadeEnd = expandDistance;
-		float fadeStart = fadeEnd > 0.0f ? idMath::Fmin( r_shadowMapCullFrontExpandNear.GetFloat(), fadeEnd * 0.99f ) : 0.0f;
-		currentExpandFalloff = idVec2( fadeStart, fadeEnd );
-	}
-	SwitchProgram( ( lightExpandAllowed && expandWorldMode <= 0 ) ? expandProgram : plainProgram );
+	SwitchProgram( plainProgram );
 
 	if ( mask.clear )
 		qglClear( GL_DEPTH_BUFFER_BIT );
@@ -386,16 +293,7 @@ void ShadowMapStage::DrawLightInteractions( const drawSurf_t *surfs ) {
 }
 
 void ShadowMapStage::DrawSurf( const drawSurf_t *surf ) {
-	bool expandSurf = false;
-	if ( lightExpandAllowed ) {
-		if ( expandWorldMode <= 0 ) {
-			expandSurf = true;
-		} else {
-			int worldMask = ( expandWorldMode >= 2 ) ? DSF_WORLD_GEOMETRY : ( DSF_WORLD_GEOMETRY | DSF_INLINE_MAP_MODEL );
-			expandSurf = ( surf->dsFlags & worldMask ) != 0;
-		}
-	}
-	SwitchProgram( expandSurf ? expandProgram : plainProgram );
+	SwitchProgram( plainProgram );
 
 	const idMaterial *shader = surf->material;
 

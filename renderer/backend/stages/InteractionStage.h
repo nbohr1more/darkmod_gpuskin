@@ -38,7 +38,7 @@ public:
 
 	void DrawInteractions( const viewDef_t *viewDef, const viewLight_t *vLight, DrawSurfaceList list, const TiledCustomMipmapStage *stencilShadowMipmaps );
 
-	// soft stencil shadows: penumbra pre-pass result for the current light (null = not available)
+	// r_shadows 3: wedge buffer of the current light (null = not available)
 	idImage *penumbraImage = nullptr;
 	bool shadowCaptureMode = false;	// r_shadowCapture: interactions output the shadow term only
 

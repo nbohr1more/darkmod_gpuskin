@@ -90,6 +90,10 @@ public:
 	word					viewCountGenLightSurfs;
 	word					viewCountGenShadowSurfs;
 
+	// the shadow implementation (lightShadows_t) the shadow surfaces were generated for: it can change on the fly, e.g. a volumetric light is forced to shadow maps
+	// when volumetric lights are enabled in the menu, and the surfaces made for the other implementation would cast no shadows at all
+	byte					shadowsAtCreation;
+
 	// if there is a whole-entity optimized shadow hull, it will
 	// be present as a surfaceInteraction_t with a NULL ambientTris, but
 	// possibly having a shader to specify the shadow sorting order

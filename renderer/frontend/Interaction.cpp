@@ -19,9 +19,6 @@ Project: The Dark Mod (http://www.thedarkmod.com/)
 #include "renderer/tr_local.h"
 #include "renderer/backend/GpuSkinning.h"
 #include "renderer/frontend/Interaction.h"
-#include <set>
-#include <string>
-#include <mutex>
 
 /*
 ===========================================================================
@@ -666,6 +663,7 @@ idInteraction::idInteraction
 */
 idInteraction::idInteraction( void ) {
 	numSurfaces				= 0;
+	shadowsAtCreation		= 0;
 	surfaces				= NULL;
 	entityDef				= NULL;
 	lightDef				= NULL;
@@ -1068,6 +1066,7 @@ void idInteraction::CreateInteraction( const idRenderModel *model ) {
 	idBounds			bounds;
 
 	tr.pc.c_createInteractions++;
+	shadowsAtCreation = (byte)lightDef->shadows;
 
 	bounds = model->Bounds( &entityDef->parms );
 
@@ -1226,22 +1225,6 @@ void idInteraction::CreateInteraction( const idRenderModel *model ) {
 						marker->bounds.Clear();
 						sint->shadowVolumeTris = marker;
 					} else {
-						if ( wedgeMode && r_softShadowsWedgeLog.GetBool() ) {
-							// why this caster has no wedges (it gets the filtered stencil fallback), once per model and reason
-							static std::set<std::string> logged;
-							static std::mutex loggedMutex;
-							const bool skinned = tri->skinJoints != NULL;
-							const bool staticVerts = tri->ambientCache.isStatic && tri->ambientCache.IsValid();
-							char reason[512];
-							idStr::snPrintf( reason, sizeof( reason ),
-								"%s: skinned=%d skinGpuTopology=%d deformed=%d staticAmbient=%d (isStatic=%d valid=%d) staticWorld=%d dynModel=%d silEdges=%d tris=%d",
-								entityDef->parms.hModel->Name(), (int)skinned, (int)( skinned && tri->skinnedSource.IsSkinnedBuffer() ), (int)tri->deformedSurface,
-								(int)staticVerts, (int)tri->ambientCache.isStatic, (int)tri->ambientCache.IsValid(),
-								(int)entityDef->parms.hModel->IsStaticWorldModel(), (int)entityDef->parms.hModel->IsDynamicModel(), tri->numSilEdges, tri->numIndexes / 3 );
-							std::lock_guard<std::mutex> lock( loggedMutex );
-							if ( logged.insert( reason ).second )
-								common->Printf( "r_softShadowsWedgeLog: CPU shadow volume (no wedges) for %s\n", reason );
-						}
 						// this is the only place during gameplay (outside the utilities) that R_CreateShadowVolume() is called
 						sint->shadowVolumeTris = R_CreateShadowVolume( entityDef, tri, lightDef, shadowGen, sint->cullInfo );
 					}
@@ -1526,6 +1509,11 @@ void idInteraction::AddActiveInteraction( void ) {
 		FreeSurfaces();
 	}
 	dynamicModelFrameCount = entityDef->dynamicModelFrameCount;
+
+	// the light switched to another shadow implementation (e.g. forced to shadow maps by a volumetric light): the shadow surfaces must be made again
+	if ( !IsDeferred() && numSurfaces > 0 && shadowsAtCreation != (byte)lightDef->shadows ) {
+		FreeSurfaces();
+	}
 
 	// actually create the interaction if needed, building light and shadow surfaces as needed
 	if ( IsDeferred() ) {
