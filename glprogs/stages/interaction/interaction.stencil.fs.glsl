@@ -48,10 +48,9 @@ uniform int u_penumbraMode;
 // post-blur of the wedge result at shadow edges, in pixels at 1080p (scaled with resolution). Stands for the natural softening
 // of real shadows by bounce light and the finite size of the light: no analytic shadow edge is ever perfectly sharp.
 // ~3 px at 1080p is a 0.1 degree penumbra seen from a 1.8 m eye distance at about 1 m from the occluder. 0 = off
-uniform float u_wedgeMinBlurPx;
+#define WEDGE_MIN_BLUR_PX 3.1	// minimum blur of wedge shadow edges in pixels at 1080p (approximates bounce light)
+#define WEDGE_FALLBACK_INNER 0.3	// fallback (SSABSS) shadows: pixels inside the stencil shadow are never brighter than this
 uniform float u_wedgeLodDist;	// view distance beyond which the filtered stencil shadows replace wedges (0 = never)
-uniform float u_wedgeFallbackInner;
-uniform int u_wedgeFallback;
 uniform sampler2D u_penumbraTexture;	// R = wedge delta of occlusion, G = wedge coverage
 
 float wedgeLinearZ(float depth) {
@@ -126,7 +125,7 @@ float sampleWedgeSoftShadow(ivec2 coord, vec3 objectNormal) {
 	ivec2 depthMax = textureSize(u_depthTexture, 0) - ivec2(1);
 	bool nearEdge;
 	float occCenter = evalStitchedWedgeOcc(coord, texMax, nearEdge);
-	float minBlurPx = u_wedgeMinBlurPx * float(textureSize(u_stencilTexture, 0).y) / 1080.0;
+	float minBlurPx = WEDGE_MIN_BLUR_PX * float(textureSize(u_stencilTexture, 0).y) / 1080.0;
 	if (minBlurPx <= 0.0 || !nearEdge)
 		return occCenter;
 
@@ -187,7 +186,7 @@ void main() {
 			float viewDist = abs(wedgeLinearZ(gl_FragCoord.z));
 			wedgeW = 1.0 - smoothstep(0.8 * u_wedgeLodDist, u_wedgeLodDist, viewDist);
 		}
-		if (wedgeW > 0.0 && u_wedgeFallback != 0) {
+		if (wedgeW > 0.0) {
 			// stencil edge without wedges around: the caster has no GPU shadow volume (precomputed, CPU), filter it instead.
 			// Blended by the wedge coverage so that there is no seam where the wedges of an edge end
 			ivec2 c = ivec2(gl_FragCoord.xy);
@@ -220,7 +219,7 @@ void main() {
 			// the filtered shadow may only feather outwards: blurring thin shadowed features (ropes, straw) lightens them into
 			// light lines, so pixels inside the stencil shadow are limited
 			if (fallbackInShadow)
-				ssabssShadow = min(ssabssShadow, u_wedgeFallbackInner);
+				ssabssShadow = min(ssabssShadow, WEDGE_FALLBACK_INNER);
 			softShadow = u_penumbraMode < 2 ? ssabssShadow : mix(ssabssShadow, softShadow, wedgeW);
 		}
 		captureShadow = softShadow;

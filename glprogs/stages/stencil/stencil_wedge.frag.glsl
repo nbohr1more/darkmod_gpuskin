@@ -28,7 +28,7 @@ uniform sampler2D u_depthTexture;
 uniform mat4 u_projectionMatrix;
 uniform vec3 u_lightPosView;
 uniform float u_softRadius;
-uniform float u_selfBiasPx;	// edges closer than this (pixels at the receiver) along the ray to the light do not count: the receiver is the caster itself
+#define SELF_BIAS_PX 3.0	// edges closer than this (pixels at the receiver) along the ray to the light do not count: the receiver is the caster itself
 
 // the pixel is inside a rasterized wedge quad, so this edge has wedges, even if they add nothing here: the interaction shader
 // uses the g channel to tell it from casters without wedges (those get the filtered stencil shadows instead)
@@ -53,7 +53,7 @@ void main() {
 	float dB = dot(g_v1 - P, dirL);
 	// a receiver next to an edge of its own surface sees that edge almost at distance 0 and would get a bright/dark line there
 	float pixelWorld = abs(P.z) * 2.0 / (u_projectionMatrix[1][1] * texSize.y);
-	float lo = max(max(1e-3 * distL, 1e-4), u_selfBiasPx * pixelWorld);
+	float lo = max(max(1e-3 * distL, 1e-4), SELF_BIAS_PX * pixelWorld);
 	float hi = distL - max(1e-4 * distL, 1e-5);
 	if (hi <= lo)
 		WEDGE_SKIP;

@@ -339,9 +339,7 @@ static void WriteShadowCapture( const viewDef_t *viewDef, const viewLight_t *vLi
 	json += "\t\"note\": \"casters are in the model pose (GPU skinned models are not deformed); ambient_tris of surfaces with shadow volumes or shadow map triangles\",\n";
 	static const char *cvarNames[] = {
 		"r_shadows", "r_softShadowsQuality", "r_softShadowsRadius", "r_softShadowsLightRadiusScale", "r_stencilSoftWidthScale", "r_shadowMapScreenSoftWidthScale",
-		"r_softShadowsPenumbraCap", "r_softShadowsScreenMinBlurPx", "r_softShadowsScreenBlurQuad", "r_softShadowsOverlapDarken", "r_softShadowsBlockerSteps", "r_softShadowsBlockerCone", "r_softShadowsBlockerBias", "r_softShadowsScreenFallback", "r_softShadowsScreenFarBlend", "r_stencilSoftMaxBlur", "r_softShadowsWedgeMinBlur",
-		"r_softShadowsWedgeMinAngle", "r_softShadowsWedgeFallback", "r_softShadowsWedgeFallbackInner", "r_softShadowsWedgeLodDist", "r_softShadowsWedgeSelfBias",
-		"r_shadowMapScreenSoft", "r_shadowMapScreenSoftTaps", "r_shadowMapScreenSoftSearch", "r_shadowMapSize", "r_shadowMapMinBlurTexels", "r_softShadowsFilter", "r_softShadowsDisk",
+		"r_softShadowsPenumbraCap", "r_softShadowsScreenMinBlurPx", "r_softShadowsOverlapDarken", "r_stencilSoftMaxBlur", "r_softShadowsWedgeLodDist", "r_shadowMapScreenSoft", "r_shadowMapSize", "r_softShadowsFilter", "r_softShadowsDisk",
 		"r_fboColorBits", "r_multiSamples", "r_fboResolution"
 	};
 	json += "\t\"cvars\": {\n";

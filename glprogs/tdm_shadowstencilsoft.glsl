@@ -4,15 +4,15 @@
 
 float g_ssabssDbgGap = -1.0;	// capture diagnostic: farthest blocker distance found by the depth search (-1 = none)
 uniform float u_stencilSoftMaxBlur;	// r_stencilSoftMaxBlur
-uniform float u_ssabssMinAngle;	// r_softShadowsWedgeMinAngle: the same angular floor of the light radius as in the wedges
-uniform float u_ssabssBlockerSteps;	// r_softShadowsBlockerSteps (0 = quality based)
-uniform float u_ssabssBlockerBias;	// r_softShadowsBlockerBias: scale of the depth bias of the blocker search
-uniform float u_ssabssBlockerCone;	// r_softShadowsBlockerCone: scale of the cone angle of the blocker search
-uniform float u_ssabssFallback;	// r_softShadowsScreenFallback: width as fraction of the fitted cap when no blocker is found
-uniform float u_ssabssFarBlend;	// r_softShadowsScreenFarBlend: weight of the blend towards the no-blocker width (fallback * cap) for far blockers
+// calibrated constants (were cvars r_softShadowsBlockerBias / Cone / Steps / ScreenFallback / ScreenFarBlend / WedgeMinAngle, r_softShadowsScreenBlurQuad)
+#define SSABSS_MIN_ANGLE 0.01	// the same angular floor of the light radius as in the wedges
+#define SSABSS_BLOCKER_STEPS 12	// taps of the blocker search in the depth buffer
+#define SSABSS_BLOCKER_BIAS 0.25	// scale of the depth bias of the blocker search (thin blockers need a small bias)
+#define SSABSS_BLOCKER_CONE 0.4	// scale of the cone angle of the blocker search
+#define SSABSS_FALLBACK 0.6	// width as fraction of the fitted cap when no blocker is found
+#define SSABSS_FAR_BLEND 1.0	// weight of the blend towards the no-blocker width for far blockers
 uniform float u_ssabssMinBlurPx;	// r_softShadowsScreenMinBlurPx: floor of the blur radius in pixels at 1080p (scaled with the resolution, like the wedges)
 uniform float u_ssabssOverlapDarken;	// r_softShadowsOverlapDarken: extra darkness of taps covered by several shadow volumes (the stencil value above 128 counts them)
-uniform float u_ssabssBlurQuad;	// r_softShadowsScreenBlurQuad: 0 = max(physical, floor), 1 = sqrt(physical^2 + floor^2) (wedges: physical penumbra + a fixed blur)
 uniform float u_ssabssWidthScale;	// calibration: a disk blur of radius r makes a transition ~2r wide, wedges make exactly the physical width
 uniform float u_penumbraCapScale;	// r_softShadowsPenumbraCap
 
@@ -132,7 +132,7 @@ vec2 estimateContactBlockerDist(
 	float minBlockerDist = 1e9;
 	float maxBlockerDist = 0.0;
 	// Angular spread lets both shadowed pixels and adjacent outer-penumbra pixels detect contact blockers
-	float coneTan = clamp(lightRadius / max(rawLightDist, 8.0), 0.04, 0.25) * (u_ssabssBlockerCone > 0.0 ? u_ssabssBlockerCone : 1.0);
+	float coneTan = clamp(lightRadius / max(rawLightDist, 8.0), 0.04, 0.25) * SSABSS_BLOCKER_CONE;
 
 	for (int i = 0; i < steps; i++) {
 		float frac = (float(i) + noise) / float(steps);
@@ -153,7 +153,7 @@ vec2 estimateContactBlockerDist(
 		vec3 B_v = viewPosFromUvDepth(projectionMatrix, uv, sceneDepth);
 
 		float dz = (-Q_v.z) - (-B_v.z); // > 0 means ray stepped behind visible scene surface
-		float bias = (0.012 * (-P_v.z) + 0.04 * t) * (u_ssabssBlockerBias > 0.0 ? u_ssabssBlockerBias : 1.0);
+		float bias = (0.012 * (-P_v.z) + 0.04 * t) * SSABSS_BLOCKER_BIAS;
 		vec3 diff = B_v - P_v;
 		float dist3D = length(diff);
 
@@ -253,7 +253,7 @@ float computeStencilSoftShadow(
 
 	const float MAX_CONTACT_DIST = 52.0; // ~1.3m contact hardening zone
 	float maxSearchDist = min(MAX_CONTACT_DIST, rawLightDist * 0.75);
-	int blockerSteps = u_ssabssBlockerSteps > 0.0 ? clamp(int(u_ssabssBlockerSteps), 1, 32) : clamp(softQuality / 3, 4, 8);
+	int blockerSteps = SSABSS_BLOCKER_STEPS;
 
 #ifdef SSABSS_MASK_GAP
 	// shadow maps: the exact distance from the blocker to the receiver was found in the mask pass (G channel), no depth buffer search
@@ -299,22 +299,21 @@ float computeStencilSoftShadow(
 	// the light radius is defined as in the wedges: the physical one, but at least an angle as seen from the blocker (R = max(R, minAngle * distance light-blocker)),
 	// so the minimum penumbra is proportional to the gap (contact hardening), not to the distance from the light
 	float lrPhys = softRadius * u_lightRadiusScale;
-	float lrNear = max(lrPhys, u_ssabssMinAngle * max(rawLightDist - dNear, 0.0)) * u_ssabssWidthScale;
-	float lrFar = max(lrPhys, u_ssabssMinAngle * max(rawLightDist - dFar, 0.0)) * u_ssabssWidthScale;
+	float lrNear = max(lrPhys, SSABSS_MIN_ANGLE * max(rawLightDist - dNear, 0.0)) * u_ssabssWidthScale;
+	float lrFar = max(lrPhys, SSABSS_MIN_ANGLE * max(rawLightDist - dFar, 0.0)) * u_ssabssWidthScale;
 	float wNearRaw = lrNear * dNear / max(rawLightDist - dNear, 0.25 * rawLightDist);
 	float wFarRaw = lrFar * dFar / max(rawLightDist - dFar, 0.25 * rawLightDist);
 	// the wedges add a fixed blur to the physical penumbra (the widths add up in quadrature), they do not clamp the physical penumbra from below:
 	// with max() every edge whose physical penumbra is below the floor was exactly as wide as the floor and so narrower than in wedges (captures: 0.44-0.59 at overlaps and contacts)
-	float quadW = clamp(u_ssabssBlurQuad, 0.0, 1.0);
-	wNearRaw = mix(wNearRaw, sqrt(wNearRaw * wNearRaw + smMin * smMin), quadW);
-	wFarRaw = mix(wFarRaw, sqrt(wFarRaw * wFarRaw + smMin * smMin), quadW);
+	wNearRaw = sqrt(wNearRaw * wNearRaw + smMin * smMin);
+	wFarRaw = sqrt(wFarRaw * wFarRaw + smMin * smMin);
 	float wNearSM = clamp(wNearRaw, smMin, smClampMax);
 	float wFarSM = clamp(wFarRaw, smMin, smClampMax);
 	if (occ.x < 0.0) {
 		// nothing found: the caster may be far from the receiver and invisible for the search
-		wNearSM = wFarSM = max(u_ssabssFallback * smCapC, smMin);
+		wNearSM = wFarSM = max(SSABSS_FALLBACK * smCapC, smMin);
 	} else {
-		wFarSM = mix(wFarSM, max(u_ssabssFallback * smCapC, smMin), smoothstep(SSABSS_SM_FAR_START * maxSearchDist, maxSearchDist, dFar) * u_ssabssFarBlend);
+		wFarSM = mix(wFarSM, max(SSABSS_FALLBACK * smCapC, smMin), smoothstep(SSABSS_SM_FAR_START * maxSearchDist, maxSearchDist, dFar) * SSABSS_FAR_BLEND);
 	}
 	float blurRadiusWorld = max(max(wNearSM, wFarSM), 1e-3);
 	// the narrow penumbra is the same disk with smaller radius

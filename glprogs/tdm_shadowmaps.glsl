@@ -21,18 +21,18 @@ Project: The Dark Mod (http://www.thedarkmod.com/)
 uniform float u_softShadowsFilter;
 
 // Physical light radius = r_softShadowsRadius * r_softShadowsLightRadiusScale: the same radius as stencil wedges and SSABSS.
-// Penumbra width = radius * gap / blockerDistFromLight, where the radius seen from the blocker is at least u_shadowMapMinAngle *
-// blockerDistFromLight (r_softShadowsWedgeMinAngle, as in the wedges): width >= minAngle * gap
+// Penumbra width = radius * gap / blockerDistFromLight, where the radius seen from the blocker is at least SHADOWMAP_MIN_ANGLE *
+// blockerDistFromLight (the same floor as in the wedges): width >= minAngle * gap
+#define SHADOWMAP_MIN_ANGLE 0.01
+#define SHADOWMAP_MIN_BLUR_TEXELS 5.0	// smallest filter radius in shadow map pixels (hides the stair steps of low resolution maps)
+#define SHADOWMAP_SEARCH_SCALE 2.0	// scale of the blocker search angle of the screen-space mask pass (a pixel where the search finds nothing is treated as lit)
 uniform float u_lightRadiusScale;
-uniform float u_shadowMapMinAngle;
-uniform float u_shadowMapSearchScale;	// r_shadowMapScreenSoftSearch: scale of the blocker search angle of the screen-space mask pass (0 = 1)
-uniform float u_shadowMapMinBlurTexels;	// r_shadowMapMinBlurTexels
 // the old radius (0.35 * r_softShadowsRadius) still sizes the blocker search cone and the cap of the blur angle
 #define SOFT_SHADOWS_RADIUS_SCALE 0.35
 
 // angle (as seen from the light) of the penumbra of a blocker at blockerZ from the light, gap = distance from the blocker to the receiver
 float softShadowBlurAngle(float radius, float gap, float blockerZ, float lightDist) {
-	return max(radius / max(blockerZ, 1e-4), u_shadowMapMinAngle) * gap / lightDist;
+	return max(radius / max(blockerZ, 1e-4), SHADOWMAP_MIN_ANGLE) * gap / lightDist;
 }
 
 // r_shadowMapCullFront: the map holds back faces, a pixel is shadowed by a back face up to this share of the normal error margin BEHIND it.
@@ -229,8 +229,8 @@ float computeShadowMapCoefficient(
 	vec3 orthoAxisY = cross(L, orthoAxisX);
 
 	//search for blockers in a cone with rather large angle
-	float searchAngle = max(max(0.03 * capRadius, u_shadowMapMinAngle), 1e-5);    //TODO: this option is probably very important
-	float minBlurInShadowPixels = max(u_shadowMapMinBlurTexels, 1.0);
+	float searchAngle = max(max(0.03 * capRadius, SHADOWMAP_MIN_ANGLE), 1e-5);    //TODO: this option is probably very important
+	float minBlurInShadowPixels = max(SHADOWMAP_MIN_BLUR_TEXELS, 1.0);
 	float minBlurRel = minBlurInShadowPixels / max(secFallAngle * shadowMapResolution, 1.0);
 
 	mat2 patternRot = softShadowsPatternRotation();
@@ -564,7 +564,7 @@ vec2 computeShadowMapHardAndGap(
 		vec3 orthoAxisX = normalize(cross(L, nonCollinear));
 		vec3 orthoAxisY = cross(L, orthoAxisX);
 		// a lit pixel whose search finds no blocker gets no penumbra at all, so the search must reach as far as the widest penumbra
-		float searchAngle = max(max(0.03 * capRadius * (u_shadowMapSearchScale > 0.0 ? u_shadowMapSearchScale : 1.0), u_shadowMapMinAngle), 1e-5);
+		float searchAngle = max(max(0.03 * capRadius * SHADOWMAP_SEARCH_SCALE, SHADOWMAP_MIN_ANGLE), 1e-5);
 		mat2 patternRot = softShadowsPatternRotation();
 		for (int i = 0; i < softQuality; i++) {
 			vec2 s = softShadowsDiskSample(u_softShadowsDiskMaps, i, softQuality);

@@ -290,40 +290,13 @@ idCVar r_softShadowsPenumbraCap( "r_softShadowsPenumbraCap", "0", CVAR_FLOAT | C
 	"> 0 = also clamp it to the old fitted cap multiplied by this value (1 = old behavior)" );
 idCVar r_softShadowsScreenMinBlurPx( "r_softShadowsScreenMinBlurPx", "3.4", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
 	"screen-space soft shadows (stencil, shadow maps): blur radius in pixels at 1080p (scaled with the resolution) which is combined with the physical penumbra, see r_softShadowsScreenBlurQuad. "
-	"The wedges use r_softShadowsWedgeMinBlur (3.1) for the same purpose; a screen-space disk blur needs a larger radius for the same transition width (captures: 2 px gave 2.2-2.8 px wide edges against 4.2 of the wedges)" );
+	"The wedges use a fixed 3.1 for the same purpose; a screen-space disk blur needs a larger radius for the same transition width (captures: 2 px gave 2.2-2.8 px wide edges against 4.2 of the wedges)" );
 idCVar r_softShadowsOverlapDarken( "r_softShadowsOverlapDarken", "0.5", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
 	"soft stencil shadows (r_shadows 1): the stencil value above 128 counts the shadow volumes covering a pixel. A tap covered by c volumes counts as 1 + this * (c - 1) shadowed taps, "
 	"so the penumbra around overlapping shadows is darker (darkest wins). 0 = a tap is just shadowed or lit (old behavior)" );
-idCVar r_softShadowsScreenBlurQuad( "r_softShadowsScreenBlurQuad", "1", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
-	"screen-space soft shadows (stencil, shadow maps): 1 = the physical penumbra and the pixel blur add up in quadrature (as in the wedges), 0 = the pixel blur is only a floor (old behavior), in between = mix" );
 
-idCVar r_softShadowsBlockerSteps( "r_softShadowsBlockerSteps", "12", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
-	"stencil soft shadows: number of depth buffer taps of the blocker search (0 = from r_softShadowsQuality, 4..8). Captures showed the default search finds the blocker at only ~10% of the penumbra pixels" );
-idCVar r_softShadowsBlockerCone( "r_softShadowsBlockerCone", "0.4", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
-	"stencil soft shadows: scale of the cone angle of the blocker search (smaller = taps stay closer to the ray towards the light, find thin blockers more often). 0 = 1" );
-idCVar r_softShadowsBlockerBias( "r_softShadowsBlockerBias", "0.25", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
-	"stencil soft shadows: scale of the depth bias of the blocker search. The old bias (1) is several units at normal view distances, larger than thin blockers, so they were not found. 0 = 1" );
-idCVar r_softShadowsScreenFallback( "r_softShadowsScreenFallback", "0.6", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
-	"screen-space soft shadows: when the depth buffer search finds no blocker (stencil), the penumbra is this fraction of the old fitted cap (old default 0.5)" );
-idCVar r_softShadowsScreenFarBlend( "r_softShadowsScreenFarBlend", "1", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
-	"screen-space soft shadows: 0..1, how much a far blocker (beyond 75% of the 52 unit search) blends the penumbra towards the no-blocker width (fallback * cap), so large gaps are continuous with 'no blocker found'" );
-idCVar r_softShadowsWedgeMinBlur( "r_softShadowsWedgeMinBlur", "3.1", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
-"Minimum blur of wedge shadow edges, in pixels at 1080p (scaled with resolution): approximates the natural softening by bounce light. 0 = off" );
 idCVar r_softShadowsWedgeLodDist( "r_softShadowsWedgeLodDist", "0", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
 "Beyond this view distance (world units) wedge shadows are replaced by the filtered stencil shadows (SSABSS). 0 = never" );
-idCVar r_softShadowsWedgeFallback( "r_softShadowsWedgeFallback", "1", CVAR_BOOL | CVAR_RENDERER | CVAR_ARCHIVE,
-"Shadow edges of geometry which has no wedges (no GPU shadow volume) are filtered with SSABSS instead of staying hard" );
-idCVar r_softShadowsWedgeSelfBias( "r_softShadowsWedgeSelfBias", "3", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
-"Wedge edges closer than this many pixels (measured along the ray to the light) are ignored: removes light/dark lines along the edges of the receiver's own geometry" );
-idCVar r_softShadowsWedgeFallbackInner( "r_softShadowsWedgeFallbackInner", "0.3", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
-"Fallback (SSABSS) shadows: pixels inside the stencil shadow are never brighter than this (0 = hard inside, 1 = no limit). Keeps thin shadowed features from washing out into light lines" );
-idCVar r_softShadowsWedgeMinAngle( "r_softShadowsWedgeMinAngle", "0.01", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
-"Smallest apparent radius of the light seen from a shadow edge (tangent): penumbra width is at least this * (distance from the blocker to the receiver). The shadow maps and filtered stencil have a similar floor. 0 = purely physical radius" );
-idCVar r_shadowMapMinBlurTexels( "r_shadowMapMinBlurTexels", "5", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
-"Soft shadow maps: smallest filter radius in shadow map pixels (it was a fixed 5). Raise it to hide the stair steps of low resolution shadow maps" );
-idCVar r_softShadowsWedgeMinTan( "r_softShadowsWedgeMinTan", "0.002", CVAR_FLOAT | CVAR_RENDERER | CVAR_ARCHIVE,
-"Skip emitting sub-pixel analytical penumbra wedges below this half-angle tangent (0 = disable)"
-);
 
 struct WedgeUniforms : GLSLUniformGroup {
 	UNIFORM_GROUP_DEF( WedgeUniforms )
@@ -332,9 +305,6 @@ struct WedgeUniforms : GLSLUniformGroup {
 	DEFINE_UNIFORM( mat4, projectionMatrix )
 	DEFINE_UNIFORM( vec3, lightPosView )
 	DEFINE_UNIFORM( float, softRadius )
-	DEFINE_UNIFORM( float, selfBiasPx )
-	DEFINE_UNIFORM( float, minAngle )
-	DEFINE_UNIFORM( float, minWedgeTan )
 };
 
 void StencilShadowStage::ShutdownWedge() {
@@ -483,9 +453,6 @@ void StencilShadowStage::DrawWedgeShadows( const viewDef_t *viewDef, const viewL
 	R_LocalPointToGlobal( viewDef->worldSpace.modelViewMatrix, vLight->globalLightOrigin, lightPosView );
 	wu->lightPosView.Set( lightPosView );
 	wu->softRadius.Set( r_softShadowsRadius.GetFloat() * r_softShadowsWedgeRadiusScale.GetFloat() );
-	wu->minAngle.Set( idMath::Fmax( r_softShadowsWedgeMinAngle.GetFloat(), 0.0f ) );
-	wu->selfBiasPx.Set( idMath::Fmax( r_softShadowsWedgeSelfBias.GetFloat(), 0.0f ) );
-	wu->minWedgeTan.Set( idMath::Fmax( r_softShadowsWedgeMinTan.GetFloat(), 0.0f ) );
 
 	for ( const drawSurf_t *surf = shadowSurfs; surf; surf = surf->nextOnLight ) {
 		if ( !surf->shadowCache.IsSkinnedBuffer() || surf->scissorRect.IsEmptyWithZ() ) {

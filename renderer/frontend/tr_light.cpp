@@ -29,8 +29,6 @@ idCVar r_maxShadowMapLight( "r_maxShadowMapLight", "1000", CVAR_ARCHIVE | CVAR_R
 idCVar r_useParallelAddModels( "r_useParallelAddModels", "2", CVAR_RENDERER | CVAR_INTEGER | CVAR_ARCHIVE, "parallelize R_AddModelSurfaces in frontend using jobs", 0, 2 );
 idCVar r_parallelAddModelsChunk( "r_parallelAddModelsChunk", "0.1", CVAR_RENDERER | CVAR_FLOAT, "typical duration in milliseconds for a chunk of R_AddModelSurfaces jobs" );
 idCVar r_parallelAddModelsMaxChunkJobs( "r_parallelAddModelsMaxChunkJobs", "32", CVAR_RENDERER | CVAR_INTEGER, "R_AddModelSurfaces chunk never has more entities than this (0 = no limit)", 0, 4096 );
-idCVar r_stencilAlphaShadowsBoost( "r_stencilAlphaShadowsBoost", "1", CVAR_RENDERER | CVAR_INTEGER | CVAR_ARCHIVE,
-	"stencil lights: alpha shadow page gets 2^N times the linear resolution wanted by distance (capped by r_shadowMapSize)", 0, 3 );
 idCVarBool r_useClipPlaneCulling( "r_useClipPlaneCulling", "1", CVAR_RENDERER, "cull surfaces behind mirrors" );
 
 /*
@@ -1980,7 +1978,7 @@ void R_AssignShadowMapAtlasPages( void ) {
 			int ratio = (int) idMath::Ceil( TILE_RATIO * score );
 			ratio = 1 << ( idMath::ILog2( ratio - 1 ) + 1 );
 			// thin holes (grates, foliage) need more resolution than solid shadows
-			ratio = idMath::Imin( ratio << r_stencilAlphaShadowsBoost.GetInteger(), TILE_RATIO );
+			ratio = idMath::Imin( ratio << 1, TILE_RATIO );	// alpha shadow page: 2x the linear resolution wanted by distance
 
 			float distance = ( vLight->globalLightOrigin - tr.viewDef->renderView.vieworg ).Length();
 			shadowMappers.Append( { ratio, distance, vLight, true } );

@@ -24,7 +24,7 @@ flat in int v_edgeID[];
 flat out vec3 g_v0;
 flat out vec3 g_v1;
 flat out vec3 g_nSide;
-flat out float g_R;	// light radius used for this edge (not smaller than u_minAngle * distance to the light)
+flat out float g_R;	// light radius used for this edge (not smaller than MIN_ANGLE * distance to the light)
 float g_edgeR = 0.01;
 
 uniform mat4 u_projectionMatrix;
@@ -32,8 +32,8 @@ uniform mat4 u_modelViewMatrix;
 uniform vec4 u_localLightOrigin;
 uniform vec3 u_lightPosView;
 uniform float u_softRadius;
-uniform float u_minWedgeTan;
-uniform float u_minAngle;	// r_softShadowsWedgeMinAngle: smallest apparent radius of the light seen from the edge (tangent)
+#define MIN_WEDGE_TAN 0.002	// skip sub-pixel wedges below this half-angle tangent
+#define MIN_ANGLE 0.01	// smallest apparent radius of the light seen from the edge (tangent)
 
 uniform samplerBuffer u_verts;
 uniform isamplerBuffer u_silEdges;
@@ -167,12 +167,12 @@ void main() {
 	float len0Sq = dot(d0, d0);
 	float len1Sq = dot(d1, d1);
 
-	float R = max(max(u_softRadius, 0.01), u_minAngle * 0.5 * (sqrt(len0Sq) + sqrt(len1Sq)));
+	float R = max(max(u_softRadius, 0.01), MIN_ANGLE * 0.5 * (sqrt(len0Sq) + sqrt(len1Sq)));
 	g_edgeR = R;
 	float safety = 1.08;
 	float tan0 = safety * clamp(R * inversesqrt(max(len0Sq - R * R, 0.01 * R * R)), 0.0, 6.0);
 	float tan1 = safety * clamp(R * inversesqrt(max(len1Sq - R * R, 0.01 * R * R)), 0.0, 6.0);
-	if (max(tan0, tan1) < u_minWedgeTan)
+	if (max(tan0, tan1) < MIN_WEDGE_TAN)
 		return;
 
 	vec3 ax0 = d0 * inversesqrt(max(len0Sq, 1e-6));
