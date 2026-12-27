@@ -9518,7 +9518,7 @@ void idEntity::UpdateFrobDisplay()
 	SetShaderParm(FROB_SHADERPARM, param);
 }
 
-void idEntity::FrobAction(bool frobMaster, bool isFrobPeerAction)
+void idEntity::FrobAction(bool frobMaster, bool isFrobPeerAction, idEntity* activator)
 {
 	if (m_FrobActionLock) return; // prevent double-entering this function
 
@@ -9531,7 +9531,7 @@ void idEntity::FrobAction(bool frobMaster, bool isFrobPeerAction)
 
 	if (master != NULL)
 	{
-		master->FrobAction(frobMaster, isFrobPeerAction);
+		master->FrobAction(frobMaster, isFrobPeerAction, activator);
 
 		m_FrobActionLock = false;
 		return;
@@ -9547,7 +9547,7 @@ void idEntity::FrobAction(bool frobMaster, bool isFrobPeerAction)
 			if (ent != NULL && ent != this)
 			{
 				// Propagate the frob action, but inhibit calls to frob_masters
-				ent->FrobAction(false, true);
+				ent->FrobAction(false, true, activator);
 			}
 		}
 	}
@@ -11297,18 +11297,13 @@ const bool idEntity::CanBePickedUp()
 
 void idEntity::GetTeamChildren( idList<idEntity *> *list )
 {
-	// ishtvan: TODO: I think this is WRONG and can go up and across the team hierarchy when called on bind children
-	// It only works as advertised when called on bindmasters.
-	// grayman - ABSOLUTELY!!! This routine can wrongly tell you that your brothers and sisters are your children.
+    list->Clear();
 
-	idEntity *NextEnt = NULL;
-	
-	list->Clear();
-	for( NextEnt = GetNextTeamEntity(); NextEnt != NULL; NextEnt = NextEnt->GetNextTeamEntity() )
-	{
-		if( NextEnt != this )
-			list->Append( NextEnt );
-	}
+    for ( idEntity *ent = GetNextTeamEntity(); ent != NULL; ent = ent->GetNextTeamEntity() )
+    {
+        if ( ent->IsBoundTo( this ) )
+            list->Append( ent );
+    }
 }
 
 void idEntity::Event_GetBindMaster( void )

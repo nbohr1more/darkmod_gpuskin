@@ -5453,11 +5453,22 @@ void idAI::Turn(const idVec3& pivotOffset) {
 		return;
 	}
 
-	// Delay turning for custom idle anims --SteveL #3806
-	// grayman - but not when moving, because we can't miss our turns
-	if (!AI_FORWARD)
+	// A pickpocket reaction owns the animation channels. Do not let a stale
+	// ideal_yaw from the preceding movement command rotate the actor while it
+	// is playing.
+	const char *waitState = WaitState();
+	if ( waitState && idStr( waitState ) == "pocketPicked" )
 	{
-		if ( WaitState() && ( idStr( WaitState() ) == "idle" || idStr( WaitState() ) == "idle_no_voice" ) )
+		return;
+	}
+
+	// Delay turning for custom idle anims --SteveL #3806.
+	// AI_FORWARD is only movement intent; use actual forward velocity so a
+	// newly-started movement command does not prematurely cancel the idle turn guard.
+	if ( waitState && ( idStr( waitState ) == "idle" || idStr( waitState ) == "idle_no_voice" ) )
+	{
+		const float forwardSpeed = physicsObj.GetLinearVelocity() * viewAxis[0];
+		if ( forwardSpeed < 1.0f )
 		{
 			return;
 		}
@@ -6967,6 +6978,37 @@ const idDeclParticle *idAI::SpawnParticlesOnJoint( particleEmitter_t &pe, const 
 	return pe.particle;
 }
 
+// Determine whether an AI event was caused by the player. The immediate
+// source can be a projectile result (gas, holy water, etc.), so preserve and
+// consult the original actor that set that source in motion.
+static bool IsPlayerResponsibleForAIEvent( idEntity *inflictor, idEntity *attacker )
+{
+	idPlayer *player = gameLocal.GetLocalPlayer();
+	if ( !player )
+	{
+		return false;
+	}
+
+	if ( inflictor == player || attacker == player )
+	{
+		return true;
+	}
+
+	if ( inflictor && inflictor != gameLocal.world &&
+		inflictor->m_SetInMotionByActor.GetEntity() == player )
+	{
+		return true;
+	}
+
+	if ( attacker && attacker != gameLocal.world &&
+		attacker->m_SetInMotionByActor.GetEntity() == player )
+	{
+		return true;
+	}
+
+	return false;
+}
+
 /*
 =====================
 idAI::Killed
@@ -7087,32 +7129,7 @@ void idAI::Killed( idEntity *inflictor, idEntity *attacker, int damage, const id
 	// drop items
 	DropOnRagdoll();
 
-	if ( attacker && (attacker == gameLocal.GetLocalPlayer()) && inflictor )
-	{
-		bPlayerResponsible = true;
-	}
-	else if ( attacker && attacker->m_SetInMotionByActor.GetEntity() )
-	{
-		bPlayerResponsible = ( ( attacker != gameLocal.world ) &&
-			( attacker->m_SetInMotionByActor.GetEntity() == gameLocal.GetLocalPlayer() ) );
-	}
-
-	// grayman #2908 - we need to know if the AI stepped on a player-tossed mine.
-	// So that we don't interfere with existing situations, check specifically
-	// for the mine. The previous two checked to determine player responsibility
-	// say the player is NOT responsible, when the inflictor is a mine.
-
-	if ( !bPlayerResponsible )
-	{
-		if ( inflictor && inflictor->IsType(idProjectile::Type) )
-		{
-			idProjectile* proj = static_cast<idProjectile*>(inflictor);
-			if ( proj->IsMine() )
-			{
-				bPlayerResponsible = ( inflictor->m_SetInMotionByActor.GetEntity() == gameLocal.GetLocalPlayer() );
-			}
-		}
-	}
+	bPlayerResponsible = IsPlayerResponsibleForAIEvent( inflictor, attacker );
 
 	GetMemory().playerResponsible = bPlayerResponsible; // grayman #3679
 	
@@ -8729,7 +8746,15 @@ bool idAI::TestMelee( void ) const {
 	const idVec3& enemyOrg = enemyEnt->GetPhysics()->GetOrigin();
 	const idBounds& enemyBounds = enemyEnt->GetPhysics()->GetBounds();
 
-	idVec3 dir = enemyOrg - org;
+	// Account for horizontal player lean when checking melee reach.
+	idVec3 meleeEnemyOrg = enemyOrg;
+	if ( enemyEnt->IsType( idPlayer::Type ) ) {
+		idVec3 leanOffset = enemyEnt->GetEyePosition() - enemyOrg;
+		leanOffset.z = 0.0f;
+		meleeEnemyOrg += leanOffset;
+	}
+
+	idVec3 dir = meleeEnemyOrg - org;
 	dir.z = 0;
 	float dist = dir.LengthFast();
 
@@ -8786,6 +8811,14 @@ bool idAI::TestMeleeFuture( void ) const {
 	const idBounds& enemyBounds = enemyEnt->GetPhysics()->GetBounds();
 	idVec3 enemyVel = enemyEnt->GetPhysics()->GetLinearVelocity();
 
+	// Account for horizontal player lean when checking predicted melee reach.
+	idVec3 leanOffset( vec3_origin );
+	if ( enemyEnt->IsType( idPlayer::Type ) ) {
+		leanOffset = enemyEnt->GetEyePosition() - enemyOrg;
+		leanOffset.z = 0.0f;
+	}
+	idVec3 meleeEnemyOrg = enemyOrg + leanOffset;
+
 	// update prediction
 	float dt = m_MeleePredictedAttTime;
 	idVec3 ds = dt * vel;
@@ -8794,10 +8827,11 @@ bool idAI::TestMeleeFuture( void ) const {
 
 	idVec3 dsEnemy = dt * enemyVel;
 	enemyOrg += dsEnemy;
+	meleeEnemyOrg += dsEnemy;
 	//enemyBounds = enemyBounds.TranslateSelf( dsEnemy );
 
 	// rest is the same as TestMelee
-	idVec3 dir = enemyOrg - org;
+	idVec3 dir = meleeEnemyOrg - org;
 	dir.z = 0;
 	float dist = dir.LengthFast();
 
@@ -12182,8 +12216,9 @@ void idAI::Knockout( idEntity* inflictor )
 	mind->ClearStates();
 	mind->PushState(STATE_KNOCKED_OUT);
 
-	// Update TDM objective system
-	bool bPlayerResponsible = ( ( inflictor != NULL ) && ( inflictor == gameLocal.GetLocalPlayer() ) );
+	// Update TDM objective system. Use the same attribution rules as deaths,
+	// including projectile-result entities and player-caused indirect events.
+	bool bPlayerResponsible = IsPlayerResponsibleForAIEvent( inflictor, NULL );
 	gameLocal.m_MissionData->MissionEvent(COMP_KO, this, inflictor, bPlayerResponsible);
 
 	// Mark the body as last moved by the player
@@ -12379,7 +12414,56 @@ bool idAI::CheckFOV( const idVec3 &pos ) const
 	// of the horizontal check.
 	float dotVert = idMath::Fabs( lenDeltaH / lenDelta );
 
-	return ( dotHoriz >= m_fovDotHoriz && dotVert >= m_fovDotVert );
+	if ( dotHoriz < m_fovDotHoriz || dotVert < m_fovDotVert )
+	{
+		return false;
+	}
+
+	// #6091: however the head is posed, it can't see behind an idle body
+	return !IsRearVisionBlocked() || !IsBehindBody( pos );
+}
+
+/*
+=====================
+idAI::IsRearVisionBlocked
+
+#6091: deliberately independent of animation names and head turns.
+=====================
+*/
+bool idAI::IsRearVisionBlocked() const
+{
+	if ( AI_KNOCKEDOUT || AI_DEAD )
+	{
+		return false;
+	}
+
+	// "Hardcore" AI Vision (3) keeps the head-driven FOV
+	if ( cv_ai_vision.GetInteger() == 3 )
+	{
+		return false;
+	}
+
+	if ( AI_AlertIndex < ai::ESearching )
+	{
+		return true;
+	}
+
+	// searching AI look around freely, except while playing an idle fidget
+	return AI_AlertIndex == ai::ESearching &&
+		idStr::Cmp( GetAnimState( ANIMCHANNEL_TORSO ), "Torso_CustomIdleAnim" ) == 0;
+}
+
+/*
+=====================
+idAI::IsBehindBody
+
+#6091: behind the plane through the AI's origin, facing the way the body does.
+=====================
+*/
+bool idAI::IsBehindBody( const idVec3 &pos ) const
+{
+	// viewAxis is yaw only, so animation and head pose have no effect on it
+	return viewAxis[0] * ( pos - GetPhysics()->GetOrigin() ) < 0.0f;
 }
 
 /*
@@ -12403,7 +12487,23 @@ void idAI::FOVDebugDraw( bool cones, bool samples )
 
 	gameRenderWorld->DebugAxis( origin, axis );
 
-	if ( cones )
+	if ( cones && IsRearVisionBlocked() )
+	{
+		// #6091: cones can't be clipped, so draw what CheckFOV accepts at head height,
+		// plus the rear limit (red line across the body)
+		idVec3 side = viewAxis[1] * 60.0f;
+		gameRenderWorld->DebugLine( colorRed, origin - side, origin + side );
+
+		for ( int yaw = 0; yaw < 360; yaw += 5 )
+		{
+			idVec3 sample = origin + idAngles( 0, yaw, 0 ).ToForward() * 60.0f;
+			if ( CheckFOV( sample ) )
+			{
+				gameRenderWorld->DebugLine( colorOrange, origin, sample );
+			}
+		}
+	}
+	else if ( cones )
 	{
 		idVec3 coneDir = axis[0];
 
@@ -12615,21 +12715,36 @@ bool idAI::MouthIsUnderwater( void )
 
 void idAI::UpdateAir()
 {
-	// Are we able to drown at all? Has the time for next air check already come?
-	if (!m_bCanDrown || gameLocal.time < m_AirCheckTimer)
+	if (!m_bCanDrown)
 	{
 		return;
 	}
 
-	if (MouthIsUnderwater())
+	// Sample responsibility every AI think, not just on the interleaved
+	// air-check tick. The AF can come to rest between air checks, which
+	// clears m_SetInMotionByActor.
+	const bool mouthUnderwater = MouthIsUnderwater();
+	if (mouthUnderwater)
 	{
-		// grayman #3774 - keep track of responsibility for being underwater
-		// and potentially running out of air and dying
 		if (m_DroppedInLiquidByActor.GetEntity() == NULL)
 		{
 			m_DroppedInLiquidByActor = m_SetInMotionByActor.GetEntity();
 		}
+	}
+	else if (m_AirTics >= m_AirTicksMax)
+	{
+		// A fully recovered AI has finished its previous drowning episode.
+		m_DroppedInLiquidByActor = NULL;
+	}
 
+	// Air depletion/recovery remains interleaved as before.
+	if (gameLocal.time < m_AirCheckTimer)
+	{
+		return;
+	}
+
+	if (mouthUnderwater)
+	{
 		// don't let KO'd AI hold their breath
 		if (AI_KNOCKEDOUT)
 		{

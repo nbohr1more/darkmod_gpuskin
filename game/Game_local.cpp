@@ -7607,42 +7607,18 @@ int idGameLocal::DoResponseAction(const CStimPtr& stim, const idClip_EntityList 
 			// Only allow a response when the current stim position has a
 			// direct path to the receiver. In particular, this prevents a
 			// falling water stim from dousing lights through floors or walls.
-			if ( stim->m_StimTypeId == ST_WATER )
+			// Also prevent fire stims from passing
+			if ( stim->m_StimTypeId == ST_WATER || stim->m_StimTypeId == ST_FIRE )
 			{
-				trace_t waterTrace;
-				clip.TracePoint( waterTrace, stimOrigin, entitySpot, MASK_SOLID, originator );
+				trace_t stimTrace;
+				clip.TracePoint( stimTrace, stimOrigin, entitySpot, MASK_SOLID, originator );
 
-				// A mounted torch can have a collision model of its own.
-				// If that func_static is positioned close to the associated
-				// flame light, treat it as part of the target assembly rather
-				// than as an intervening wall. Do not ignore unrelated statics.
-				if ( waterTrace.fraction < 1.0f &&
-					waterTrace.c.entityNum != ent->entityNumber &&
-					ent->IsType( idLight::Type ) &&
-					waterTrace.c.entityNum >= 0 &&
-					waterTrace.c.entityNum < MAX_GENTITIES )
-				{
-					idEntity* hitEntity = gameLocal.entities[waterTrace.c.entityNum];
-					idLight* targetLight = static_cast<idLight*>(ent);
-
-					const float targetAssemblyRadius = 32.0f;
-					if ( hitEntity && hitEntity->IsType( idStaticEntity::Type ) &&
-						(hitEntity->GetPhysics()->GetOrigin() - targetLight->GetLightOrigin()).LengthSqr() <=
-						targetAssemblyRadius * targetAssemblyRadius )
-					{
-						// Continue just beyond the collision surface, ignoring only
-						// this nearby target assembly entity.
-						idVec3 traceDir = entitySpot - stimOrigin;
-						traceDir.Normalize();
-						idVec3 traceStart = waterTrace.endpos + traceDir * 0.5f;
-						clip.TracePoint( waterTrace, traceStart, entitySpot, MASK_SOLID, hitEntity );
-					}
-				}
-
-				if ( waterTrace.fraction < 1.0f &&
-					waterTrace.c.entityNum != ent->entityNumber )
-				{
-					continue; // solid geometry blocks the water
+				// Water and fire stims should be blocked by world geometry, but not by
+				// collision models belonging to lamps or other entities. This keeps
+				// fixtures from occluding their own flame receivers.
+				if ( stimTrace.fraction < 1.0f && stimTrace.c.entityNum == ENTITYNUM_WORLD )
+ 				{
+					continue; // world geometry blocks the stim
 				}
 			}
 
